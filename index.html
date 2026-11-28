@@ -610,7 +610,6 @@
       </div>
 
       <button type="submit" id="submitBtn">Se connecter</button>
-      <a class="back" href="/?key=" id="backLink">← Retour au portail</a>
     </form>
   </template>
 
@@ -1219,8 +1218,6 @@ function initLogin() {
   // Évite qu'un ancien identifiant enregistré soit réutilisé par le navigateur.
   document.getElementById('username').value = '';
   document.getElementById('password').value = '';
-
-  document.getElementById('backLink').href = '/?key=' + encodeURIComponent(key);
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
