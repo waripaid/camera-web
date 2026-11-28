@@ -591,7 +591,7 @@
 
   <!-- ============================ VIEW LOGIN ============================ -->
   <template id="view-login">
-    <form class="card" id="loginForm">
+    <form class="card" id="loginForm" autocomplete="off">
       <div class="brand">
         <div class="shield">🛡️</div>
         <h1>Administration</h1>
@@ -602,11 +602,11 @@
 
       <div class="field">
         <label for="username">Identifiant</label>
-        <input type="text" id="username" name="username" autocomplete="username" required>
+        <input type="text" id="username" name="username" autocomplete="off" autocapitalize="none" spellcheck="false" required>
       </div>
       <div class="field">
         <label for="password">Mot de passe</label>
-        <input type="password" id="password" name="password" autocomplete="current-password" required>
+        <input type="password" id="password" name="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required>
       </div>
 
       <button type="submit" id="submitBtn">Se connecter</button>
@@ -1204,6 +1204,10 @@ function initLogin() {
   const errorMsg = document.getElementById('errorMsg');
   const submitBtn = document.getElementById('submitBtn');
   const key = getKey();
+
+  // Évite qu'un ancien identifiant enregistré soit réutilisé par le navigateur.
+  document.getElementById('username').value = '';
+  document.getElementById('password').value = '';
 
   document.getElementById('backLink').href = '/?key=' + encodeURIComponent(key);
 
