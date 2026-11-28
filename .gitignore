@@ -16,3 +16,6 @@ cloudflared.exe
 
 # Depot Git imbrique etranger au projet
 monoutils/
+
+# Journaux locaux du maintien en eveil (peuvent contenir des statuts, jamais de secret)
+keep-alive.log

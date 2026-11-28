@@ -94,18 +94,42 @@ est régénéré par `python server.py --make-demo-pdf`.
 
 ```powershell
 cd C:\Users\PC\programmation\camera-web
-$env:LAB_KEY = '[REDACTED]'
+$env:LAB_KEY = '<cle-aleatoire-longue>'
+$env:ADMIN_USER = 'admin'
+$env:ADMIN_PASSWORD = '<mot-de-passe-aleatoire-long>'
 python server.py --host 127.0.0.1 --port 8000
 ```
 
 | Vue | URL |
 |---|---|
-| Portail visiteur | `http://127.0.0.1:8000/?key=[REDACTED]` |
-| Connexion admin | `http://127.0.0.1:8000/login.html?key=[REDACTED]` |
-| Administration | `http://127.0.0.1:8000/admin.html?key=[REDACTED]` |
+| Portail visiteur | `http://127.0.0.1:8000/?key=<cle-aleatoire-longue>` |
+| Connexion admin | `http://127.0.0.1:8000/login.html?key=<cle-aleatoire-longue>` |
+| Administration | `http://127.0.0.1:8000/admin.html?key=<cle-aleatoire-longue>` |
 
 Sans le jeton `key`, toute requête renvoie 403. Le serveur n'écoute que sur
 l'interface locale : rien n'est accessible depuis un autre appareil.
+
+## Maintien en éveil (plan gratuit Render)
+
+Render met le service en veille après une période d'inactivité. Le script
+`keep_alive.ps1` effectue un simple ping HTTP et peut être planifié toutes les
+5 minutes depuis Windows :
+
+```powershell
+cd C:\Users\PC\programmation\camera-web
+$env:PORTAL_URL = 'https://documents-uba.onrender.com/?key=<cle-aleatoire-longue>'
+.\keep_alive.ps1                 # test immédiat
+.\keep_alive.ps1 -InstallTask    # installe la tâche planifiée
+.\keep_alive.ps1 -UninstallTask  # retire la tâche
+```
+
+La clé n'est jamais écrite dans le dépôt : elle est passée à l'installation et
+restée uniquement dans la définition de la tâche planifiée locale. Le fichier
+`keep-alive.log` ne contient que la date et le statut HTTP ; il est ignoré par
+Git. Ce ping ne crée pas d'événement visiteur.
+
+Note : ce maintien en éveil concerne le service web. Il n'empêche pas
+l'expiration du plan gratuit PostgreSQL.
 
 ## API
 
@@ -152,9 +176,9 @@ et `pois` (JSON des lieux proches avec distance en mètres).
 
 ## Page admin
 
-Identifiants : **admin** / **[REDACTED]** (surchargeables par `ADMIN_USER` et
-`ADMIN_PASSWORD`). La page de connexion reprend le thème sombre vert de
-l'espace admin (`#00ff00`).
+Identifiants : définis uniquement par `ADMIN_USER` et `ADMIN_PASSWORD` dans
+l'environnement (jamais de valeur par défaut ni de secret dans le dépôt). La
+page de connexion reprend le thème sombre vert de l'espace admin (`#00ff00`).
 
 - Le jeton `key=...` ouvre le portail et la page de connexion ; les données
   exigent une session admin (`/api/events`, `/api/stream`, `/admin.html`).

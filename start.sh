@@ -5,7 +5,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
-export LAB_KEY="${LAB_KEY:-[REDACTED]}"
+export LAB_KEY="${LAB_KEY:?Définissez LAB_KEY dans l'environnement avant de lancer ce script.}"
 
 PY="${PYTHON:-python3}"
 CF="${CLOUDFLARED_BIN:-./cloudflared}"

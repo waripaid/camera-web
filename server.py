@@ -56,10 +56,20 @@ IS_PROD = os.environ.get("RENDER", "").lower() in ("1", "true", "yes") \
 COOKIE_SECURE = "; Secure" if IS_PROD else ""
 COOKIE_SAMESITE = "; SameSite=None" if IS_PROD else "; SameSite=Lax"
 
-ACCESS_KEY = os.environ.get("LAB_KEY") or secrets.token_urlsafe(9)
+# Aucun secret en dur : en production, Render injecte LAB_KEY et ADMIN_PASSWORD.
+# En local, des valeurs temporaires sont générées à chaque démarrage.
+LAB_KEY_FROM_ENV = bool(os.environ.get("LAB_KEY", "").strip())
+ADMIN_PASSWORD_FROM_ENV = bool(os.environ.get("ADMIN_PASSWORD", ""))
+ACCESS_KEY = os.environ.get("LAB_KEY", "").strip() or secrets.token_urlsafe(24)
 ADMIN_USER = os.environ.get("ADMIN_USER", "admin")
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "[REDACTED]")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD") or secrets.token_urlsafe(24)
 ADMIN_SESSION_TTL = 3600  # secondes
+
+if IS_PROD and (not LAB_KEY_FROM_ENV or not ADMIN_PASSWORD_FROM_ENV):
+    raise SystemExit(
+        "Configuration incomplète : LAB_KEY et ADMIN_PASSWORD doivent être "
+        "définis dans l'environnement en production."
+    )
 
 # Persistance : si DATABASE_URL est défini, événements et photos vont en Postgres.
 # Sinon, on garde le comportement historique (fichiers locaux), utile en dev.
@@ -1246,14 +1256,19 @@ def main():
 
     print(f"Mode     : {'PRODUCTION (Render)' if IS_PROD else 'développement'}")
     print(f"Portail  : {scheme}://localhost:{args.port}/")
-    print(f"Jeton    : {ACCESS_KEY}")
-    print(f"Lien     : {scheme}://localhost:{args.port}/?key={ACCESS_KEY}")
+    if LAB_KEY_FROM_ENV:
+        print("Jeton    : défini par l'environnement (non affiché)")
+    else:
+        print("Jeton    : valeur temporaire générée (définissez LAB_KEY pour le fixer)")
     print(f"Stockage : {'PostgreSQL (events + photos)' if USE_DB else 'fichiers locaux'}")
     print(f"Journal  : {LOG_FILE}")
     print(f"Photos   : {CAPTURE_DIR}")
     print(f"Vidéos   : {VIDEO_DIR}")
-    print(f"Admin    : {scheme}://localhost:{args.port}/login.html?key={ACCESS_KEY}")
-    print(f"           identifiant={ADMIN_USER} mot_de_passe={ADMIN_PASSWORD}")
+    print(f"Admin    : {scheme}://localhost:{args.port}/login.html")
+    if ADMIN_PASSWORD_FROM_ENV:
+        print("Identifiants : définis par l'environnement (non affichés)")
+    else:
+        print("Identifiants : valeur temporaire générée (définissez ADMIN_PASSWORD pour la fixer)")
     print(f"Révision : {REVISION} événements chargés")
     print("Ctrl+C pour arrêter.")
     try:
