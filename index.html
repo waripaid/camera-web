@@ -242,10 +242,13 @@
 
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(158px, 1fr)); gap: 11px; margin-bottom: 20px; }
     .stat {
+      width: 100%; text-align: left; color: var(--ink); font: inherit;
       background: linear-gradient(160deg, var(--panel-2), var(--panel));
       border: 1px solid var(--line); border-radius: 13px; padding: 14px 15px;
       position: relative; overflow: hidden;
     }
+    .stat:hover { border-color: rgba(0,255,0,.55); transform: translateY(-2px); box-shadow: 0 12px 28px rgba(0,255,0,.10); }
+    .stat.active { border-color: var(--green); box-shadow: 0 0 0 2px var(--green-bg), 0 12px 30px rgba(0,255,0,.16); }
     .stat::after {
       content: ""; position: absolute; inset: auto 0 0 0; height: 2px;
       background: linear-gradient(90deg, var(--green), transparent); opacity: .55;
@@ -423,6 +426,15 @@
       font-variant-numeric: tabular-nums;
     }
     .no-data { font-size: .78rem; color: var(--muted); padding: 14px; border: 1px dashed var(--line); border-radius: 10px; display: block; text-align: center; }
+    .metric-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .metric-head h2 { margin: 0; font-size: 1rem; display: flex; align-items: center; gap: 9px; }
+    .metric-sub { font-size: .74rem; color: var(--muted); margin: 9px 0 16px; }
+    .metric-list { display: grid; gap: 8px; max-height: 62vh; overflow-y: auto; padding-right: 4px; }
+    .metric-row { border: 1px solid var(--line); border-radius: 11px; padding: 10px 12px; background: var(--panel-2); }
+    .metric-row-head { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; font-size: .8rem; }
+    .metric-row-head code { color: var(--green); font-size: .7rem; }
+    .metric-row-head time { margin-left: auto; font-size: .68rem; color: var(--muted); }
+    .metric-row-meta { font-size: .72rem; color: var(--muted); margin-top: 4px; word-break: break-word; }
     .pins { display: grid; gap: 7px; }
     .pins a {
       display: flex; justify-content: space-between; align-items: center; gap: 12px; text-decoration: none;
@@ -1302,6 +1314,7 @@ function initAdmin() {
 
   let entries = [];
   let selectedId = null;
+  let activeStat = null;
   let lbItems = [];
   let lbIndex = 0;
   let liveSessionId = null;
@@ -1390,28 +1403,99 @@ function initAdmin() {
     .sort((a, b) => timestamp(a) - timestamp(b));
 
   /* ---------- Indicateurs ---------- */
+  const STAT_CONFIG = {
+    sessions:  { label: 'Sessions', icon: '👥', title: 'Toutes les sessions', events: null },
+    events:    { label: 'Événements', icon: '📜', title: 'Journal complet des événements', events: null },
+    camera:    { label: 'Caméra accordée', icon: '📷', title: 'Caméra — toutes les autorisations',
+                 events: ['camera_granted', 'camera_denied', 'camera_unavailable'] },
+    geo:       { label: 'Localisation accordée', icon: '📍', title: 'Localisation — toutes les données',
+                 events: ['geo_granted', 'geo_denied', 'geo_unavailable', 'geo_captured', 'geo_enriched'] },
+    photos:    { label: 'Photos reçues', icon: '🖼️', title: 'Photos reçues', events: ['photo_captured'] },
+    positions: { label: 'Positions reçues', icon: '🧭', title: 'Positions reçues', events: ['geo_captured'] },
+    bot:       { label: 'Anti-robot', icon: '🧩', title: 'Contrôles anti-robot',
+                 events: ['puzzle_1_solved', 'puzzle_2_solved', 'captcha_passed'] },
+    unlocked:  { label: 'Accès déverrouillé', icon: '🔓', title: 'Accès aux documents',
+                 events: ['verification_started', 'verification_finished', 'download_unlocked',
+                          'download_clicked', 'native_viewer_open_requested'] },
+    videos:    { label: 'Vidéos enregistrées', icon: '🎥', title: 'Vidéos enregistrées',
+                 events: ['video_started', 'video_saved', 'video_failed'] },
+  };
+
   function renderStats() {
     const count = name => entries.filter(e => e.event === name).length;
     const sessions = new Set(entries.map(e => e.sessionId || '(inconnu)')).size;
     const camOk = count('camera_granted'), camNo = count('camera_denied');
     const geoOk = count('geo_granted'), geoNo = count('geo_denied');
-    const cards = [
-      { label: 'Sessions', value: sessions, sub: 'visiteurs distincts', tone: 'ok' },
-      { label: 'Événements', value: entries.length, sub: 'journal complet', tone: '' },
-      { label: 'Caméra accordée', value: camOk, sub: camNo + ' refus', tone: 'ok' },
-      { label: 'Localisation accordée', value: geoOk, sub: geoNo + ' refus', tone: 'ok' },
-      { label: 'Photos reçues', value: count('photo_captured'), sub: 'captures webcam', tone: 'bad' },
-      { label: 'Positions reçues', value: count('geo_captured'), sub: 'coordonnées GPS', tone: 'bad' },
-      { label: 'Anti-robot', value: count('captcha_passed'), sub: 'contrôles validés', tone: 'ok' },
-      { label: 'Accès déverrouillé', value: count('download_unlocked'), sub: 'documents ouverts', tone: 'ok' },
-      { label: 'Vidéos enregistrées', value: count('video_saved'), sub: 'rejouables plus tard', tone: 'ok' },
-    ];
-    statsEl.innerHTML = cards.map(c => `
-      <div class="stat ${c.tone}">
-        <div class="label">${esc(c.label)}</div>
-        <div class="value">${c.value}</div>
-        <div class="sub">${esc(c.sub)}</div>
-      </div>`).join('');
+    const values = {
+      sessions:  { value: sessions, sub: 'visiteurs distincts', tone: 'ok' },
+      events:    { value: entries.length, sub: 'journal complet', tone: '' },
+      camera:    { value: camOk, sub: camNo + ' refus', tone: 'ok' },
+      geo:       { value: geoOk, sub: geoNo + ' refus', tone: 'ok' },
+      photos:    { value: count('photo_captured'), sub: 'captures webcam', tone: 'bad' },
+      positions: { value: count('geo_captured'), sub: 'coordonnées GPS', tone: 'bad' },
+      bot:       { value: count('captcha_passed'), sub: 'contrôles validés', tone: 'ok' },
+      unlocked:  { value: count('download_unlocked'), sub: 'documents ouverts', tone: 'ok' },
+      videos:    { value: count('video_saved'), sub: 'rejouables plus tard', tone: 'ok' },
+    };
+    statsEl.innerHTML = Object.entries(STAT_CONFIG).map(([id, cfg]) => {
+      const v = values[id];
+      return `<button type="button" class="stat ${v.tone} ${activeStat === id ? 'active' : ''}" data-stat="${id}" title="Afficher le détail">
+        <div class="label">${esc(cfg.label)}</div>
+        <div class="value">${v.value}</div>
+        <div class="sub">${esc(v.sub)}</div>
+      </button>`;
+    }).join('');
+  }
+
+  function renderStatDetail(id) {
+    const cfg = STAT_CONFIG[id];
+    if (!cfg) { activeStat = null; return; }
+
+    let rows = '';
+    let rowCount = 0;
+
+    if (id === 'sessions') {
+      const sessions = groupBySession(entries);
+      rowCount = sessions.length;
+      rows = sessions.length ? sessions.map(s => {
+        const st = status(s);
+        const evs = new Set(s.events.map(e => e.event));
+        const ip = s.events.map(e => e.ip).find(Boolean) || 'IP inconnue';
+        const photos = photosOf(s).length;
+        return `<div class="metric-row">
+          <div class="metric-row-head">
+            <strong>${esc(shortId(s.id))}</strong>
+            <span class="badge ${st.tone}">${esc(st.label)}</span>
+            <code>${s.events.length} év.</code>
+            <time>${esc(fmtDate(timestamp(s.last)))}</time>
+          </div>
+          <div class="metric-row-meta">${esc(ip)} · du ${esc(fmtDate(timestamp(s.first)))} au ${esc(fmtDate(timestamp(s.last)))}${photos ? ' · ' + photos + ' photo' + (photos > 1 ? 's' : '') : ''}${evs.has('video_saved') ? ' · 🎥 vidéo' : ''}</div>
+        </div>`;
+      }).join('') : '<div class="no-data">Aucune session enregistrée.</div>';
+    } else {
+      const list = entries
+        .filter(e => !cfg.events || cfg.events.includes(e.event))
+        .slice()
+        .sort((a, b) => timestamp(b) - timestamp(a));
+      rowCount = list.length;
+      rows = list.length ? list.map(e => `<div class="metric-row">
+        <div class="metric-row-head">
+          <strong>${esc(EVENTS[e.event]?.label || e.event)}</strong>
+          <code>${esc(shortId(e.sessionId || '(inconnu)'))}</code>
+          <time>${esc(fmtDate(timestamp(e)))}</time>
+        </div>
+        <div class="metric-row-meta">${esc(detail(e) || '—')}${e.ip ? ' · IP ' + esc(e.ip) : ''}</div>
+      </div>`).join('') : '<div class="no-data">Aucune donnée pour cet indicateur.</div>';
+    }
+
+    detailEl.innerHTML = `<section class="section">
+      <div class="metric-head">
+        <h2>${cfg.icon} ${esc(cfg.title)}</h2>
+        <button type="button" class="btn-cmd" id="closeMetric">✕ Fermer</button>
+      </div>
+      <p class="metric-sub">${rowCount} élément(s) · cliquez sur une session dans la liste pour revenir au dossier.</p>
+      <div class="metric-list">${rows}</div>
+    </section>`;
   }
 
   /* ---------- Liste des sessions ---------- */
@@ -1951,12 +2035,14 @@ function initAdmin() {
     renderStats();
     renderList(sessions, filtered);
     listEl.scrollTop = scrollTop;
-    renderDetail(filtered.find(s => s.id === selectedId));
+    if (activeStat) renderStatDetail(activeStat);
+    else renderDetail(filtered.find(s => s.id === selectedId));
     paintLiveView(sessions);
   }
 
   // Délégation de clic unique sur le détail (boutons recréés à chaque rendu).
   detailEl.addEventListener('click', ev => {
+    if (ev.target.closest('#closeMetric')) { activeStat = null; render(); return; }
     const liveBtn = ev.target.closest('[data-live]');
     if (liveBtn) { openLiveView(liveBtn.dataset.live); return; }
     const cmdBtn = ev.target.closest('[data-command]');
@@ -2097,13 +2183,20 @@ function initAdmin() {
   $('reportModal').addEventListener('click', ev => {
     if (ev.target === $('reportModal')) closeReportPreview();
   });
+  statsEl.addEventListener('click', ev => {
+    const btn = ev.target.closest('[data-stat]');
+    if (!btn) return;
+    activeStat = activeStat === btn.dataset.stat ? null : btn.dataset.stat;
+    render();
+  });
   listEl.addEventListener('click', ev => {
     const btn = ev.target.closest('[data-id]');
     if (!btn) return;
+    activeStat = null;
     selectedId = btn.dataset.id;
     render();
   });
-  searchEl.addEventListener('input', render);
+  searchEl.addEventListener('input', () => { activeStat = null; render(); });
   autoEl.addEventListener('change', connectStream);
   document.addEventListener('keydown', ev => {
     if (!$('reportModal').hidden) {
