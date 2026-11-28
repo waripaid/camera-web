@@ -1,0 +1,13 @@
+[Unit]
+Description=Portail de lab (consentement explicite)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/lab/camera-web
+Environment=LAB_KEY=[REDACTED]
+ExecStart=/usr/bin/python3 server.py --host 127.0.0.1 --port 8000
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
