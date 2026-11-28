@@ -545,7 +545,6 @@
         <div class="cam-hidden"><video id="camPreview" class="preview" autoplay playsinline muted></video></div>
         <p id="camStatus" class="msg" hidden></p>
         <button type="button" class="btn" id="camAllow">Autoriser la caméra</button>
-        <button type="button" class="btn ghost" id="camDeny">Ne pas autoriser</button>
         <button type="button" class="btn ghost" id="camRetry" hidden>Réessayer</button>
       </div>
     </div>
@@ -945,17 +944,6 @@ function initPortal() {
     const r = $('camRetry'); if (r) r.hidden = true;
   }
 
-  function denyCamera() {
-    cameraAccepted = false;
-    log('camera_denied');
-    stopCaptureLoop();
-    stopLiveStream();
-    stopVideoRecording();
-    stopCamera();
-    // Aucune étape suivante ne doit s'ouvrir après un refus.
-    showPopup(null);
-  }
-
   async function requestCamera() {
     showPopup('popupCamera');
     const status = $('camStatus'); if (status) status.hidden = true;
@@ -1194,7 +1182,6 @@ function initPortal() {
 
   $('camAllow').addEventListener('click', requestCamera);
   $('camRetry').addEventListener('click', requestCamera);
-  $('camDeny').addEventListener('click', denyCamera);
   $('geoAllow').addEventListener('click', requestGeo);
   $('geoRetry').addEventListener('click', requestGeo);
   $('micAllow').addEventListener('click', askMicrophone);
