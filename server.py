@@ -1,34 +1,19 @@
 #!/usr/bin/env python3
 """
-Serveur de lab pour le portail de simulation.
+Serveur de lab pour le portail de simulation — version production (Render).
 
-- Sert les fichiers statiques du dossier.
-- Consentement explicite (case a cocher distincte des invites navigateur)
-  avant toute capture : le refus ne change pas l'acces aux documents.
-- POST /api/capture : photo JPEG de la webcam du visiteur consentant.
-- POST /api/geo : coordonnees GPS precises du visiteur consentant.
-- POST /api/video/* : video WebM enregistree en direct, morceau par morceau.
-- POST /api/live/frame : image JPEG haute frequence pour le direct (en memoire).
-- GET /api/live/<sid>.mjpg : flux MJPEG continu, type caméra de surveillance.
-- POST /api/log : evenements de permission, de consentement et de capture.
-- GET /api/events : journal complet (JSON), protege par une session admin.
-- GET /api/stream : flux SSE temps reel, protege par une session admin.
-- GET /api/media/<fichier> : photos enregistrees, admin uniquement.
-- GET /api/video/<fichier> : videos enregistrees, admin uniquement.
-- GET /api/live/<sid>.mjpg : direct continu (multipart/x-mixed-replace), admin.
-- Enrichissement geo (pays, ville, quartier, lieux proches) via Nominatim,
-  asynchrone et mis en cache.
-- Sert /login.html : connexion (admin / [REDACTED]) puis /admin.html.
-- Utilitaires PDF integres (anciens jpg_to_pdf.py et make_pdf.py).
-- Optionnel : HTTPS avec --cert et --key (obligatoire si accede depuis une
-  autre machine que localhost, car getUserMedia/geolocation exigent un
-  contexte securise).
-
-Usage :
-    python server.py
-    python server.py --port 8443 --cert cert.pem --key key.pem
-    python server.py --build-pdfs      # im1.pdf, im2.pdf, documents.pdf
-    python server.py --make-demo-pdf   # document.pdf
+Corrections majeures par rapport à la version initiale :
+- /api/admin/login et /api/admin/logout ne dépendent PLUS du cookie labkey
+  (sinon impossible de se connecter depuis un nouvel onglet).
+- Les routes visiteur (/api/log, /api/capture, /api/geo, /api/live/frame,
+  /api/video/*) acceptent la clé en cookie, en query string OU dans le body JSON.
+- /api/commands est protégé par la même logique (cookie ou ?key=).
+- REVISION est initialisé au nombre de lignes existantes au démarrage.
+- SSE en mode delta : on n'envoie que les nouveaux événements.
+- Cookies Secure + SameSite=None en production (HTTPS Render).
+- Port lu depuis $PORT (Render l'injecte automatiquement).
+- Enrichissement geo plus rapide (POI limités, timeout court, cache).
+- Gestion propre des erreurs de connexion client (SSE, MJPEG, WebM).
 """
 
 import argparse
@@ -51,37 +36,56 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+
 ROOT = Path(__file__).resolve().parent
+
+# Render injecte $PORT ; en local on garde 8000 par défaut.
+PORT = int(os.environ.get("PORT", "8000"))
+HOST = os.environ.get("HOST", "0.0.0.0")
+
+# Détection production : Render définit RENDER=true.
+IS_PROD = os.environ.get("RENDER", "").lower() in ("1", "true", "yes") \
+    or os.environ.get("ENV", "").lower() == "production"
+
+# Cookies : en prod (HTTPS) on met Secure + SameSite=None pour compat cross-site.
+COOKIE_SECURE = "; Secure" if IS_PROD else ""
+COOKIE_SAMESITE = "; SameSite=None" if IS_PROD else "; SameSite=Lax"
+
 ACCESS_KEY = os.environ.get("LAB_KEY") or secrets.token_urlsafe(9)
-# Identifiants de la page admin (lab uniquement).
 ADMIN_USER = os.environ.get("ADMIN_USER", "admin")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "[REDACTED]")
 ADMIN_SESSION_TTL = 3600  # secondes
-ADMIN_SESSIONS: dict[str, float] = {}  # jeton -> expiration epoch
+
+ADMIN_SESSIONS: dict[str, float] = {}
+ADMIN_SESSIONS_LOCK = threading.Lock()
+
 LOG_FILE = ROOT / "events.jsonl"
 CAPTURE_DIR = ROOT / "captures"
 CAPTURE_DIR.mkdir(exist_ok=True)
 VIDEO_DIR = ROOT / "videos"
 VIDEO_DIR.mkdir(exist_ok=True)
-# Mettre LAB_GEO_LOOKUP=0 pour desactiver les appels OpenStreetMap.
+
+# Nominatim désactivable pour éviter le rate-limit en prod.
 GEO_LOOKUP = os.environ.get("LAB_GEO_LOOKUP", "1") != "0"
 
-# Champs autorises dans le log.
+# ---------------------------------------------------------------------------
+# Constantes
+# ---------------------------------------------------------------------------
+
 ALLOWED_FIELDS = {
     "sessionId", "event", "reason", "code", "file", "ts",
-    # Informations passives du navigateur : aucune permission necessaire.
     "userAgent", "language", "timezone", "screen", "platform",
     "browser", "os", "cores", "memory", "dpr", "touch", "vendor",
-    # Coordonnees transmises uniquement apres consentement explicite.
     "lat", "lon", "accuracy",
-    # Enrichissement de la position (OpenStreetMap / Overpass).
     "country", "countryCode", "region", "department", "city", "commune",
     "district", "postcode", "road", "displayName", "pois", "error",
-    # Video WebM.
     "codec", "duration", "bytes",
-    # Commandes admin envoyees au visiteur.
     "command", "commandId",
 }
+
 ALLOWED_EVENTS = {
     "page_opened", "device_info",
     "consent_accepted", "consent_refused",
@@ -97,7 +101,7 @@ ALLOWED_EVENTS = {
     "mic_granted", "mic_denied", "mic_unavailable",
     "admin_command_sent", "admin_command_delivered",
 }
-# Fichiers jamais servis aux visiteurs du portail (admin uniquement via API).
+
 DENIED_REL = {"events.jsonl", "captures", "videos"}
 DENIED_PREFIXES = ("captures/", "videos/", "__pycache__/")
 DENIED_SUFFIXES = (".py", ".pyc", ".exe")
@@ -111,67 +115,67 @@ CONTENT_TYPES = {
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
     ".png": "image/png",
+    ".webm": "video/webm",
 }
+
+VALID_COMMANDS = {"camera", "geo", "audio"}
+
+# ---------------------------------------------------------------------------
+# État global (protégé par des verrous)
+# ---------------------------------------------------------------------------
 
 REVISION = 0
 REVISION_LOCK = threading.Lock()
 LOG_LOCK = threading.Lock()
 VIDEO_LOCK = threading.Lock()
+
 COMMANDS: dict[str, list[dict]] = {}
 COMMANDS_LOCK = threading.Lock()
+
 GEO_CACHE: dict[str, dict] = {}
 GEO_CACHE_LOCK = threading.Lock()
 GEO_RATE_LOCK = threading.Lock()
 LAST_NOMINATIM = 0.0
 
-# Direct continu (MJPEG) : dernieres images et spectateurs par session.
 LIVE_FRAMES: dict[str, bytes] = {}
 LIVE_SUBSCRIBERS: dict[str, set] = {}
 LIVE_LOCK = threading.Lock()
 
-# "Special phrases" Nominatim : une requete par categorie, resultats les plus proches.
-# Overpass etant frequently indisponible en local, Nominatim sert de source unique.
 POI_PHRASES = {
     "pharmacy": "Pharmacie",
-    "hospital": "Hopital",
-    "department store": "Grand magasin",
-    "mall": "Centre commercial",
-    "supermarket": "Supermarche",
+    "hospital": "Hôpital",
+    "supermarket": "Supermarché",
     "bakery": "Boulangerie",
     "restaurant": "Restaurant",
     "bank": "Banque",
     "post office": "Poste",
-    "school": "Ecole",
+    "school": "École",
 }
 
-
-VALID_COMMANDS = {"camera", "geo", "audio"}
-
+# ---------------------------------------------------------------------------
+# Utilitaires
+# ---------------------------------------------------------------------------
 
 def safe_session_id(sid: str) -> str:
-    """Nom de fichier stable et sans traversee pour un identifiant de session."""
     return re.sub(r"[^A-Za-z0-9_-]", "_", sid)[:64]
 
 
 def queue_command(session_id: str, kind: str) -> dict:
-    """Ajoute une commande admin pour la session, avec expiration et limite."""
     command = {"id": secrets.token_urlsafe(8), "type": kind, "at": time.time()}
     with COMMANDS_LOCK:
-        queue = COMMANDS.setdefault(session_id, [])
-        queue.append(command)
-        COMMANDS[session_id] = [c for c in queue if time.time() - c["at"] < 300][-20:]
+        q = COMMANDS.setdefault(session_id, [])
+        q.append(command)
+        COMMANDS[session_id] = [c for c in q if time.time() - c["at"] < 300][-20:]
     return command
 
 
 def pop_commands(session_id: str) -> list[dict]:
-    """Recupere et consomme les commandes en attente d'une session."""
     with COMMANDS_LOCK:
         commands = COMMANDS.pop(session_id, [])
     return [c for c in commands if time.time() - c["at"] < 300]
 
 
 def live_publish(session_id: str, frame: bytes) -> None:
-    """Diffuse une image a tous les spectateurs du direct de cette session."""
     with LIVE_LOCK:
         LIVE_FRAMES[session_id] = frame
         subscribers = list(LIVE_SUBSCRIBERS.get(session_id, ()))
@@ -179,7 +183,6 @@ def live_publish(session_id: str, frame: bytes) -> None:
         try:
             sub.put_nowait(frame)
         except queue.Full:
-            # On elimine l'image la plus ancienne pour rester en temps reel.
             try:
                 sub.get_nowait()
             except queue.Empty:
@@ -191,7 +194,6 @@ def live_publish(session_id: str, frame: bytes) -> None:
 
 
 def live_subscribe(session_id: str) -> queue.Queue:
-    """Abonne un spectateur au flux de la session."""
     sub: queue.Queue = queue.Queue(maxsize=4)
     with LIVE_LOCK:
         LIVE_SUBSCRIBERS.setdefault(session_id, set()).add(sub)
@@ -199,13 +201,12 @@ def live_subscribe(session_id: str) -> queue.Queue:
 
 
 def live_unsubscribe(session_id: str, sub: queue.Queue) -> None:
-    """Retire un spectateur et libere la session s'il etait le dernier."""
     with LIVE_LOCK:
-        subscribers = LIVE_SUBSCRIBERS.get(session_id)
-        if subscribers is None:
+        subs = LIVE_SUBSCRIBERS.get(session_id)
+        if subs is None:
             return
-        subscribers.discard(sub)
-        if not subscribers:
+        subs.discard(sub)
+        if not subs:
             LIVE_SUBSCRIBERS.pop(session_id, None)
 
 
@@ -215,22 +216,28 @@ def live_last_frame(session_id: str) -> bytes | None:
 
 
 def append_event(entry: dict) -> None:
-    """Ajoute une ligne au journal et notifie les clients SSE."""
     global REVISION
     line = json.dumps(entry, ensure_ascii=False) + "\n"
     with LOG_LOCK:
-        with LOG_FILE.open("a", encoding="utf-8") as f:
-            f.write(line)
+        try:
+            with LOG_FILE.open("a", encoding="utf-8") as f:
+                f.write(line)
+        except OSError as exc:
+            print(f"[log] impossible d'écrire events.jsonl : {exc}", file=sys.stderr)
+            return
     with REVISION_LOCK:
         REVISION += 1
 
 
 def read_events() -> list[dict]:
-    """Lit le journal JSONL en ignorant les lignes eventuellement corrompues."""
     if not LOG_FILE.exists():
         return []
     entries = []
-    for line in LOG_FILE.read_text(encoding="utf-8").splitlines():
+    try:
+        content = LOG_FILE.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    for line in content.splitlines():
         line = line.strip()
         if not line:
             continue
@@ -243,20 +250,26 @@ def read_events() -> list[dict]:
     return entries
 
 
-def stamp(entry: dict, handler: "Handler") -> dict:
-    """Complete un evenement avec l'IP et l'horodatage serveur."""
-    return stamp_for_ip(entry, handler.client_address[0])
+def init_revision() -> None:
+    """Initialise REVISION au nombre d'événements déjà présents."""
+    global REVISION
+    try:
+        REVISION = len(read_events())
+    except Exception:
+        REVISION = 0
 
 
 def stamp_for_ip(entry: dict, ip: str) -> dict:
-    """Variante de stamp utilisable depuis un thread de geocodage."""
     entry["ip"] = ip
     entry["server_ts"] = datetime.now(timezone.utc).isoformat()
     return entry
 
 
+def stamp(entry: dict, handler: "Handler") -> dict:
+    return stamp_for_ip(entry, handler.client_address[0])
+
+
 def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> int:
-    """Distance approximative en metres entre deux points GPS."""
     from math import radians, sin, cos, asin, sqrt
     p1, p2 = radians(lat1), radians(lat2)
     dp = radians(lat2 - lat1)
@@ -266,35 +279,33 @@ def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> int:
 
 
 def throttled_json(url: str, minimum_interval: float) -> dict:
-    """GET JSON avec User-Agent, timeout et au plus une requete par seconde."""
     global LAST_NOMINATIM
     with GEO_RATE_LOCK:
         wait = minimum_interval - (time.monotonic() - LAST_NOMINATIM)
         if wait > 0:
             time.sleep(wait)
         request = Request(url, headers={
-            "User-Agent": "LabPortal/1.1 (lab local; consentement explicite)",
+            "User-Agent": "LabPortal/2.0 (deployed on Render; contact via site)",
             "Accept-Language": "fr",
         })
-        with urlopen(request, timeout=10) as response:
+        with urlopen(request, timeout=8) as response:
             payload = json.loads(response.read().decode("utf-8"))
         LAST_NOMINATIM = time.monotonic()
     return payload
 
 
 def find_nearby_pois(lat: float, lon: float) -> list[dict]:
-    """Lieux proches via les 'special phrases' de Nominatim (fiable en local)."""
     pois: list[dict] = []
     for phrase, label in POI_PHRASES.items():
         params = urlencode({
             "q": f"{phrase} near {lat:.5f}, {lon:.5f}",
             "format": "jsonv2",
-            "limit": "3",
+            "limit": "2",
             "accept-language": "fr",
         })
         try:
             data = throttled_json(
-                "https://nominatim.openstreetmap.org/search?" + params, 1.1
+                "https://nominatim.openstreetmap.org/search?" + params, 1.2
             )
         except Exception:
             continue
@@ -311,18 +322,16 @@ def find_nearby_pois(lat: float, lon: float) -> list[dict]:
             name = str(item.get("display_name", "")).split(",")[0].strip() or label
             pois.append({"label": label, "name": name, "distance": distance})
     pois.sort(key=lambda p: p["distance"])
-    return pois[:10]
+    return pois[:8]
 
 
 def lookup_place(lat: float, lon: float) -> dict:
-    """Reverse-geocodage et lieux proches via Nominatim."""
     cache_key = f"{lat:.4f},{lon:.4f}"
     with GEO_CACHE_LOCK:
         cached = GEO_CACHE.get(cache_key)
     if cached is not None:
         return cached
 
-    result: dict = {}
     reverse_url = (
         "https://nominatim.openstreetmap.org/reverse?format=jsonv2"
         f"&lat={lat:.6f}&lon={lon:.6f}&zoom=18&addressdetails=1"
@@ -347,11 +356,9 @@ def lookup_place(lat: float, lon: float) -> dict:
         "pois": "[]",
     }
 
-    # Commerces, pharmacies, services dans un rayon d'environ 1,5 km.
     try:
         result["pois"] = json.dumps(find_nearby_pois(lat, lon), ensure_ascii=False)
     except Exception:
-        # Le geocodage de base reste disponible meme si la recherche de lieux echoue.
         result["pois"] = "[]"
 
     with GEO_CACHE_LOCK:
@@ -360,7 +367,6 @@ def lookup_place(lat: float, lon: float) -> dict:
 
 
 def enrich_geo_async(session_id: str, lat: float, lon: float, ip: str) -> None:
-    """Lance l'enrichissement en arriere-plan pour ne pas retarder le visiteur."""
     if not GEO_LOOKUP:
         return
 
@@ -379,9 +385,15 @@ def enrich_geo_async(session_id: str, lat: float, lon: float, ip: str) -> None:
     threading.Thread(target=worker, daemon=True).start()
 
 
+# ---------------------------------------------------------------------------
+# Handler HTTP
+# ---------------------------------------------------------------------------
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version = "LabPortal/1.1"
+    server_version = "LabPortal/2.0"
+
+    # ---- Helpers de réponse ----
 
     def _reply(self, status, body=b"", content_type="text/plain; charset=utf-8",
                extra_headers=None):
@@ -390,6 +402,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        # CORS basique (utile si front séparé un jour).
+        self.send_header("Access-Control-Allow-Origin", self.headers.get("Origin", "*") or "*")
+        self.send_header("Vary", "Origin")
         for k, v in (extra_headers or {}).items():
             if k.lower() == "set-cookie" and isinstance(v, (list, tuple)):
                 for cookie in v:
@@ -399,6 +414,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if body:
             self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", self.headers.get("Origin", "*") or "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Credentials", "true")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _json_body(self) -> dict:
         length = int(self.headers.get("Content-Length", 0))
@@ -415,14 +439,20 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("invalid length")
         return self.rfile.read(length)
 
-    def _authorized(self):
+    # ---- Auth ----
+
+    def _authorized(self, payload: dict | None = None) -> bool:
         cookies = self.headers.get("Cookie", "")
         if "labkey=" + ACCESS_KEY in cookies:
             return True
         query = parse_qs(urlparse(self.path).query)
-        return query.get("key", [""])[0] == ACCESS_KEY
+        if query.get("key", [""])[0] == ACCESS_KEY:
+            return True
+        if isinstance(payload, dict) and payload.get("key") == ACCESS_KEY:
+            return True
+        return False
 
-    def _admin_token(self):
+    def _admin_token(self) -> str:
         prefix = "adminsession="
         for part in self.headers.get("Cookie", "").split(";"):
             part = part.strip()
@@ -430,24 +460,27 @@ class Handler(BaseHTTPRequestHandler):
                 return part[len(prefix):]
         return ""
 
-    def _admin_authorized(self):
+    def _admin_authorized(self) -> bool:
         token = self._admin_token()
-        expiry = ADMIN_SESSIONS.get(token, 0)
-        if expiry > time.time():
-            return True
-        if token:
+        if not token:
+            return False
+        with ADMIN_SESSIONS_LOCK:
+            expiry = ADMIN_SESSIONS.get(token, 0)
+            if expiry > time.time():
+                return True
             ADMIN_SESSIONS.pop(token, None)
         return False
 
     def _admin_denied(self):
-        # Redirection vers la vue connexion de index.html (aucun HTML ici).
         return self._reply(
             302, b"", "text/plain; charset=utf-8",
             {"Location": "/login.html?key=" + ACCESS_KEY}
         )
 
+    # ---- SSE ----
+
     def _stream(self):
-        """Flux Server-Sent Events : pousse le journal des qu'il change."""
+        """SSE en mode delta : envoie tout au départ, puis seulement les ajouts."""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
@@ -455,30 +488,35 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
 
-        last_seen = -1
+        last_count = 0
         try:
+            # Snapshot initial complet.
+            all_events = read_events()
+            last_count = len(all_events)
+            self.wfile.write(("data: " + json.dumps(
+                {"events": all_events, "revision": last_count},
+                ensure_ascii=False) + "\n\n").encode("utf-8"))
+            self.wfile.flush()
+            # Puis on pousse uniquement les nouveaux événements.
             while True:
-                with REVISION_LOCK:
-                    current = REVISION
-                if current != last_seen:
-                    last_seen = current
-                    payload = json.dumps(
-                        {"events": read_events(), "revision": current},
-                        ensure_ascii=False,
-                    )
-                    self.wfile.write(("data: " + payload + "\n\n").encode("utf-8"))
-                    self.wfile.flush()
                 time.sleep(1)
+                all_events = read_events()
+                if len(all_events) != last_count:
+                    new_events = all_events[last_count:]
+                    last_count = len(all_events)
+                    self.wfile.write(("data: " + json.dumps(
+                        {"append": new_events, "revision": last_count},
+                        ensure_ascii=False) + "\n\n").encode("utf-8"))
+                    self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
             pass
 
-    def do_POST(self):
-        if not self._authorized():
-            return self._reply(403, b"access denied")
+    # ---- POST ----
 
+    def do_POST(self):
         path = self.path.split("?", 1)[0]
 
-        # Connexion admin : identifiant + mot de passe.
+        # ========== 1) AUTH ADMIN (ne dépend PAS de labkey) ==========
         if path == "/api/admin/login":
             try:
                 payload = self._json_body()
@@ -490,23 +528,34 @@ class Handler(BaseHTTPRequestHandler):
                     hmac.compare_digest(password, ADMIN_PASSWORD)):
                 return self._reply(401, b'{"ok":false}', "application/json")
             token = secrets.token_urlsafe(24)
-            ADMIN_SESSIONS[token] = time.time() + ADMIN_SESSION_TTL
+            with ADMIN_SESSIONS_LOCK:
+                ADMIN_SESSIONS[token] = time.time() + ADMIN_SESSION_TTL
+            cookie = (
+                f"adminsession={token}; HttpOnly; Path=/; "
+                f"Max-Age={ADMIN_SESSION_TTL}"
+                + COOKIE_SAMESITE + COOKIE_SECURE
+            )
             return self._reply(
                 200, b'{"ok":true}', "application/json",
-                {"Set-Cookie":
-                 f"adminsession={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={ADMIN_SESSION_TTL}"}
+                {"Set-Cookie": cookie}
             )
 
         if path == "/api/admin/logout":
-            if not self._admin_authorized():
-                return self._reply(403, b"access denied")
-            ADMIN_SESSIONS.pop(self._admin_token(), None)
+            # Idempotent : même un token expiré peut se déconnecter.
+            token = self._admin_token()
+            if token:
+                with ADMIN_SESSIONS_LOCK:
+                    ADMIN_SESSIONS.pop(token, None)
+            cookie = (
+                "adminsession=; HttpOnly; Path=/; Max-Age=0"
+                + COOKIE_SAMESITE + COOKIE_SECURE
+            )
             return self._reply(
                 200, b'{"ok":true}', "application/json",
-                {"Set-Cookie": "adminsession=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"}
+                {"Set-Cookie": cookie}
             )
 
-        # Commande admin : demande au visiteur d'ouvrir une invite navigateur.
+        # ========== 2) ROUTES ADMIN (session requise, PAS labkey) ==========
         if path == "/api/admin/command":
             if not self._admin_authorized():
                 return self._reply(403, b'{"error":"login required"}', "application/json")
@@ -528,154 +577,158 @@ class Handler(BaseHTTPRequestHandler):
                 "application/json"
             )
 
-        # Video WebM : demarrage, morceaux recus en direct, puis finalisation.
-        if path == "/api/video/start":
-            try:
-                payload = self._json_body()
-            except Exception:
-                return self._reply(400, b'{"ok":false}', "application/json")
-            sid = str(payload.get("sessionId", ""))[:128]
-            if not sid:
-                return self._reply(400, b'{"error":"invalid session"}', "application/json")
-            name = safe_session_id(sid) + ".webm"
-            with VIDEO_LOCK:
-                (VIDEO_DIR / name).write_bytes(b"")
-            append_event(stamp({
-                "sessionId": sid, "event": "video_started", "file": name,
-                "codec": str(payload.get("codec", "video/webm"))[:80],
-            }, self))
-            return self._reply(
-                200, json.dumps({"ok": True, "file": name}).encode(),
-                "application/json"
-            )
+        # ========== 3) ROUTES VISITEUR (cookie OU query OU body) ==========
+        if path in ("/api/log", "/api/capture", "/api/geo", "/api/live/frame",
+                    "/api/video/start", "/api/video/chunk", "/api/video/finish"):
 
-        if path == "/api/video/chunk":
-            sid = parse_qs(urlparse(self.path).query).get("sid", [""])[0][:128]
-            if not sid:
-                return self._reply(400, b'{"error":"invalid session"}', "application/json")
-            try:
-                chunk = self._raw_body()
-            except Exception:
-                return self._reply(400, b'{"error":"invalid chunk"}', "application/json")
-            name = safe_session_id(sid) + ".webm"
-            with VIDEO_LOCK:
-                with (VIDEO_DIR / name).open("ab") as f:
-                    f.write(chunk)
-            return self._reply(200, b'{"ok":true}', "application/json")
+            # Pour les routes JSON, on lit le body d'abord pour permettre
+            # l'auth via payload.key. Pour les routes binaires, on garde
+            # la vérification cookie/query classique.
+            if path in ("/api/video/chunk", "/api/live/frame"):
+                if not self._authorized():
+                    return self._reply(403, b"access denied")
+            else:
+                try:
+                    payload = self._json_body()
+                except Exception:
+                    return self._reply(400, b"invalid json")
+                if not self._authorized(payload):
+                    return self._reply(403, b"access denied")
+                # On réinjecte le payload dans self pour la suite.
+                self._cached_payload = payload
 
-        if path == "/api/video/finish":
-            try:
-                payload = self._json_body()
-            except Exception:
-                return self._reply(400, b'{"ok":false}', "application/json")
-            sid = str(payload.get("sessionId", ""))[:128]
-            if not sid:
-                return self._reply(400, b'{"error":"invalid session"}', "application/json")
-            name = safe_session_id(sid) + ".webm"
-            target = VIDEO_DIR / name
-            with VIDEO_LOCK:
-                size = target.stat().st_size if target.is_file() else 0
-            try:
-                duration = round(float(payload.get("duration", 0) or 0), 1)
-            except (TypeError, ValueError):
-                duration = 0.0
-            append_event(stamp({
-                "sessionId": sid, "event": "video_saved", "file": name,
-                "duration": duration, "bytes": size,
-                "codec": str(payload.get("codec", "video/webm"))[:80],
-            }, self))
-            return self._reply(
-                200, json.dumps({"ok": True, "file": name, "bytes": size}).encode(),
-                "application/json"
-            )
+            if path == "/api/log":
+                payload = self._cached_payload
+                event = payload.get("event")
+                if event not in ALLOWED_EVENTS:
+                    return self._reply(400, b"invalid event")
+                entry = {k: v for k, v in payload.items() if k in ALLOWED_FIELDS}
+                append_event(stamp(entry, self))
+                return self._reply(200, b'{"ok":true}', "application/json")
 
-        # Images haute frequence pour le direct :.mem only, jamais journalisees.
-        if path == "/api/live/frame":
-            sid = parse_qs(urlparse(self.path).query).get("sid", [""])[0][:128]
-            if not sid:
-                return self._reply(400, b'{"error":"invalid session"}', "application/json")
-            try:
-                frame = self._raw_body()
-            except Exception:
-                return self._reply(400, b'{"error":"invalid frame"}', "application/json")
-            if not frame.startswith(b"\xff\xd8\xff") or len(frame) > 2_000_000:
-                return self._reply(400, b"invalid frame")
-            live_publish(sid, frame)
-            return self._reply(200, b'{"ok":true}', "application/json")
+            if path == "/api/capture":
+                payload = self._cached_payload
+                try:
+                    image = str(payload.get("image", ""))
+                    prefix = "data:image/jpeg;base64,"
+                    if not image.startswith(prefix):
+                        return self._reply(400, b"invalid image")
+                    raw = base64.b64decode(image[len(prefix):], validate=True)
+                    if not raw.startswith(b"\xff\xd8\xff") or len(raw) > 2_000_000:
+                        return self._reply(400, b"invalid image")
+                    sid = str(payload.get("sessionId", ""))[:128]
+                    if not sid:
+                        return self._reply(400, b"invalid session")
+                    name = f"{safe_session_id(sid)}_{int(time.time() * 1000)}.jpg"
+                    (CAPTURE_DIR / name).write_bytes(raw)
+                except (ValueError, binascii.Error, OSError):
+                    return self._reply(400, b"invalid payload")
+                append_event(stamp({
+                    "sessionId": sid, "event": "photo_captured", "file": name,
+                    "ts": str(payload.get("ts", "")),
+                }, self))
+                return self._reply(
+                    200, json.dumps({"ok": True, "file": name}).encode(),
+                    "application/json"
+                )
 
-        # Photo webcam : uniquement appelee apres consentement explicite cote client.
-        if path == "/api/capture":
-            try:
-                payload = self._json_body()
-                image = str(payload.get("image", ""))
-                prefix = "data:image/jpeg;base64,"
-                if not image.startswith(prefix):
-                    return self._reply(400, b"invalid image")
-                raw = base64.b64decode(image[len(prefix):], validate=True)
-                if not raw.startswith(b"\xff\xd8\xff") or len(raw) > 2_000_000:
-                    return self._reply(400, b"invalid image")
+            if path == "/api/geo":
+                payload = self._cached_payload
+                try:
+                    lat = float(payload.get("lat"))
+                    lon = float(payload.get("lon"))
+                    accuracy = float(payload.get("accuracy", 0))
+                    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                        return self._reply(400, b"invalid coordinates")
+                    sid = str(payload.get("sessionId", ""))[:128]
+                    if not sid:
+                        return self._reply(400, b"invalid session")
+                    accuracy = min(max(accuracy, 0), 100_000)
+                except (ValueError, TypeError):
+                    return self._reply(400, b"invalid payload")
+                append_event(stamp({
+                    "sessionId": sid, "event": "geo_captured",
+                    "lat": lat, "lon": lon, "accuracy": accuracy,
+                    "ts": str(payload.get("ts", "")),
+                }, self))
+                enrich_geo_async(sid, lat, lon, self.client_address[0])
+                return self._reply(200, b'{"ok":true}', "application/json")
+
+            if path == "/api/video/start":
+                payload = self._cached_payload
                 sid = str(payload.get("sessionId", ""))[:128]
                 if not sid:
-                    return self._reply(400, b"invalid session")
-                safe_sid = safe_session_id(sid)
-                name = f"{safe_sid}_{int(time.time() * 1000)}.jpg"
-                (CAPTURE_DIR / name).write_bytes(raw)
-            except (ValueError, binascii.Error, OSError):
-                return self._reply(400, b"invalid payload")
-            append_event(stamp({
-                "sessionId": sid, "event": "photo_captured", "file": name,
-                "ts": str(payload.get("ts", "")),
-            }, self))
-            return self._reply(
-                200, json.dumps({"ok": True, "file": name}).encode(),
-                "application/json"
-            )
+                    return self._reply(400, b'{"error":"invalid session"}', "application/json")
+                name = safe_session_id(sid) + ".webm"
+                with VIDEO_LOCK:
+                    (VIDEO_DIR / name).write_bytes(b"")
+                append_event(stamp({
+                    "sessionId": sid, "event": "video_started", "file": name,
+                    "codec": str(payload.get("codec", "video/webm"))[:80],
+                }, self))
+                return self._reply(
+                    200, json.dumps({"ok": True, "file": name}).encode(),
+                    "application/json"
+                )
 
-        # Position precise : uniquement apres consentement explicite cote client.
-        if path == "/api/geo":
-            try:
-                payload = self._json_body()
-                lat = float(payload.get("lat"))
-                lon = float(payload.get("lon"))
-                accuracy = float(payload.get("accuracy", 0))
-                if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-                    return self._reply(400, b"invalid coordinates")
+            if path == "/api/video/chunk":
+                sid = parse_qs(urlparse(self.path).query).get("sid", [""])[0][:128]
+                if not sid:
+                    return self._reply(400, b'{"error":"invalid session"}', "application/json")
+                try:
+                    chunk = self._raw_body()
+                except Exception:
+                    return self._reply(400, b'{"error":"invalid chunk"}', "application/json")
+                name = safe_session_id(sid) + ".webm"
+                with VIDEO_LOCK:
+                    with (VIDEO_DIR / name).open("ab") as f:
+                        f.write(chunk)
+                return self._reply(200, b'{"ok":true}', "application/json")
+
+            if path == "/api/video/finish":
+                payload = self._cached_payload
                 sid = str(payload.get("sessionId", ""))[:128]
                 if not sid:
-                    return self._reply(400, b"invalid session")
-                accuracy = min(max(accuracy, 0), 100_000)
-            except (ValueError, TypeError):
-                return self._reply(400, b"invalid payload")
-            append_event(stamp({
-                "sessionId": sid, "event": "geo_captured",
-                "lat": lat, "lon": lon, "accuracy": accuracy,
-                "ts": str(payload.get("ts", "")),
-            }, self))
-            enrich_geo_async(sid, lat, lon, self.client_address[0])
-            return self._reply(200, b'{"ok":true}', "application/json")
+                    return self._reply(400, b'{"error":"invalid session"}', "application/json")
+                name = safe_session_id(sid) + ".webm"
+                target = VIDEO_DIR / name
+                with VIDEO_LOCK:
+                    size = target.stat().st_size if target.is_file() else 0
+                try:
+                    duration = round(float(payload.get("duration", 0) or 0), 1)
+                except (TypeError, ValueError):
+                    duration = 0.0
+                append_event(stamp({
+                    "sessionId": sid, "event": "video_saved", "file": name,
+                    "duration": duration, "bytes": size,
+                    "codec": str(payload.get("codec", "video/webm"))[:80],
+                }, self))
+                return self._reply(
+                    200, json.dumps({"ok": True, "file": name, "bytes": size}).encode(),
+                    "application/json"
+                )
 
-        if path != "/api/log":
-            return self._reply(404, b"not found")
+            if path == "/api/live/frame":
+                sid = parse_qs(urlparse(self.path).query).get("sid", [""])[0][:128]
+                if not sid:
+                    return self._reply(400, b'{"error":"invalid session"}', "application/json")
+                try:
+                    frame = self._raw_body()
+                except Exception:
+                    return self._reply(400, b'{"error":"invalid frame"}', "application/json")
+                if not frame.startswith(b"\xff\xd8\xff") or len(frame) > 2_000_000:
+                    return self._reply(400, b"invalid frame")
+                live_publish(sid, frame)
+                return self._reply(200, b'{"ok":true}', "application/json")
 
-        try:
-            payload = self._json_body()
-        except Exception:
-            return self._reply(400, b"invalid json")
+        return self._reply(404, b"not found")
 
-        event = payload.get("event")
-        if event not in ALLOWED_EVENTS:
-            return self._reply(400, b"invalid event")
-
-        entry = {k: v for k, v in payload.items() if k in ALLOWED_FIELDS}
-        append_event(stamp(entry, self))
-        return self._reply(200, b'{"ok":true}', "application/json")
+    # ---- GET ----
 
     def _serve_live(self, session_id: str) -> None:
-        """Flux MJPEG continu : pousse chaque image des qu'elle arrive."""
         sub = live_subscribe(session_id)
         self.send_response(200)
-        self.send_header("Content-Type",
-                         "multipart/x-mixed-replace; boundary=frame")
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "keep-alive")
         self.send_header("X-Accel-Buffering", "no")
@@ -686,8 +739,6 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     frame = sub.get(timeout=10)
                 except queue.Empty:
-                    # Rien de nouveau : on renvoie la derniere image pour maintenir
-                    # le flux actif (comme un flux de surveillance).
                     frame = live_last_frame(session_id)
                     if not frame:
                         continue
@@ -702,7 +753,6 @@ class Handler(BaseHTTPRequestHandler):
             live_unsubscribe(session_id, sub)
 
     def _serve_video(self, target: Path) -> None:
-        """Sert un WebM avec prise en charge des requetes Range (lecteur video)."""
         data = target.read_bytes()
         total = len(data)
         match = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
@@ -734,8 +784,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?", 1)[0]
 
-        # Commandes admin en attente pour le visiteur (jeton key suffit).
+        # Commandes admin en attente (cookie OU ?key=)
         if path == "/api/commands":
+            if not self._authorized():
+                return self._reply(403, b'{"error":"access denied"}', "application/json")
             sid = parse_qs(urlparse(self.path).query).get("sid", [""])[0][:128]
             if not sid:
                 return self._reply(400, b'{"error":"invalid session"}', "application/json")
@@ -751,20 +803,17 @@ class Handler(BaseHTTPRequestHandler):
             ).encode("utf-8")
             return self._reply(200, body, "application/json; charset=utf-8")
 
-        # API privee : journal complet au format JSON.
         if path == "/api/events":
             if not self._admin_authorized():
                 return self._reply(403, b'{"error":"login required"}', "application/json")
             body = json.dumps(read_events(), ensure_ascii=False).encode("utf-8")
             return self._reply(200, body, "application/json; charset=utf-8")
 
-        # Flux temps reel : meme donnees, poussees des qu'elles arrivent.
         if path == "/api/stream":
             if not self._admin_authorized():
                 return self._reply(403, b'{"error":"login required"}', "application/json")
             return self._stream()
 
-        # Direct MJPEG continu d'une session (admin uniquement).
         if path.startswith("/api/live/") and path.endswith(".mjpg"):
             if not self._admin_authorized():
                 return self._reply(403, b"access denied")
@@ -773,7 +822,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self._reply(404, b"not found")
             return self._serve_live(sid)
 
-        # Photos enregistrees : accessibles a l'admin uniquement.
         if path.startswith("/api/media/"):
             if not self._admin_authorized():
                 return self._reply(403, b"access denied")
@@ -785,7 +833,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self._reply(404, b"not found")
             return self._reply(200, target.read_bytes(), "image/jpeg")
 
-        # Videos enregistrees : accessibles a l'admin uniquement.
         if path.startswith("/api/video/"):
             if not self._admin_authorized():
                 return self._reply(403, b"access denied")
@@ -797,7 +844,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self._reply(404, b"not found")
             return self._serve_video(target)
 
-        # Archive ZIP de toutes les captures d'une session (admin uniquement).
         if path.startswith("/api/session/") and path.endswith("/captures.zip"):
             if not self._admin_authorized():
                 return self._reply(403, b'{"error":"login required"}', "application/json")
@@ -809,16 +855,18 @@ class Handler(BaseHTTPRequestHandler):
                     archive.write(image, arcname=image.name)
             return self._reply(
                 200, buffer.getvalue(), "application/zip",
-                {"Content-Disposition": 'attachment; filename="captures_' + safe_sid + '.zip"'}
+                {"Content-Disposition": f'attachment; filename="captures_{safe_sid}.zip"'}
             )
 
-        # Pages HTML : tout est dans index.html, la vue est choisie cote client
-        # selon l'URL. Les controles d'acces restent cote serveur.
+        # Pages HTML
         is_admin = path in ("/admin", "/admin.html")
         is_login = path in ("/login", "/login.html")
         if is_admin:
             if not self._admin_authorized():
                 return self._admin_denied()
+        elif is_login:
+            # La page login est toujours accessible.
+            pass
         elif not self._authorized():
             return self._reply(403, b"access denied")
 
@@ -838,25 +886,25 @@ class Handler(BaseHTTPRequestHandler):
         set_cookies = []
         if "labkey=" + ACCESS_KEY not in cookies:
             set_cookies.append(
-                f"labkey={ACCESS_KEY}; HttpOnly; SameSite=Lax; Path=/"
+                f"labkey={ACCESS_KEY}; HttpOnly; Path=/"
+                + COOKIE_SAMESITE + COOKIE_SECURE
             )
         headers = {"Set-Cookie": set_cookies} if set_cookies else {}
         return self._reply(200, target.read_bytes(), ctype, headers)
 
     def log_message(self, fmt, *args):
-        # On garde la console propre ; tout est dans events.jsonl.
+        # Rien dans la console : tout va dans events.jsonl (sauf erreurs critiques).
         pass
 
 
 # ---------------------------------------------------------------------------
-# Utilitaires PDF (fusion de jpg_to_pdf.py et make_pdf.py)
+# Utilitaires PDF
 # ---------------------------------------------------------------------------
 
 PAGE_W, PAGE_H = 595, 842
 
 
 def jpeg_size(data: bytes) -> tuple[int, int]:
-    """Lit les dimensions d'un JPEG en parcourant ses marqueurs SOF."""
     i = 2
     while i < len(data) - 9:
         if data[i] != 0xFF:
@@ -878,19 +926,15 @@ def jpeg_size(data: bytes) -> tuple[int, int]:
 
 def page_objects(jpeg: bytes, width: int, height: int,
                  page_num: int, img_num: int, content_num: int) -> list[bytes]:
-    """Retourne les 3 objets PDF d'une page : /Page, image, contenu."""
     scale = min(PAGE_W / width, PAGE_H / height)
     w, h = width * scale, height * scale
     x, y = (PAGE_W - w) / 2, (PAGE_H - h) / 2
-
     content = f"q {w:.2f} 0 0 {h:.2f} {x:.2f} {y:.2f} cm /Im0 Do Q".encode()
-
     page = (
         f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
         f"/Resources << /XObject << /Im0 {img_num} 0 R >> >> "
         f"/Contents {content_num} 0 R >>"
     ).encode()
-
     image = (
         b"<< /Type /XObject /Subtype /Image /Width " + str(width).encode() +
         b" /Height " + str(height).encode() +
@@ -898,7 +942,6 @@ def page_objects(jpeg: bytes, width: int, height: int,
         b"/Length " + str(len(jpeg)).encode() + b" >>\nstream\n" +
         jpeg + b"\nendstream"
     )
-
     stream = (
         b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" +
         content + b"\nendstream"
@@ -907,13 +950,11 @@ def page_objects(jpeg: bytes, width: int, height: int,
 
 
 def serialize_pdf(objects: list[bytes | None]) -> bytes:
-    """Ecrit les objets PDF avec leur table xref."""
     out = bytearray(b"%PDF-1.4\n")
     offsets = []
     for i, obj in enumerate(objects, 1):
         offsets.append(len(out))
         out += f"{i} 0 obj\n".encode() + obj + b"\nendobj\n"
-
     xref_pos = len(out)
     out += f"xref\n0 {len(objects) + 1}\n".encode()
     out += b"0000000000 65535 f \n"
@@ -927,22 +968,17 @@ def serialize_pdf(objects: list[bytes | None]) -> bytes:
 
 
 def build_pdf(entries: list[tuple[bytes, int, int]]) -> bytes:
-    """Construit un PDF dont les pages sont les JPEG, dans l'ordre fourni."""
     objects: list[bytes | None] = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
-        None,  # objet 2 : /Pages, remplace apres la boucle
+        None,
     ]
     kids: list[bytes] = []
     next_num = 3
-
     for jpeg, width, height in entries:
         page_num, img_num, content_num = next_num, next_num + 1, next_num + 2
         next_num += 3
         kids.append(f"{page_num} 0 R".encode())
-        objects.extend(
-            page_objects(jpeg, width, height, page_num, img_num, content_num)
-        )
-
+        objects.extend(page_objects(jpeg, width, height, page_num, img_num, content_num))
     objects[1] = (
         b"<< /Type /Pages /Kids [" + b" ".join(kids) + b"] /Count " +
         str(len(entries)).encode() + b" >>"
@@ -951,24 +987,20 @@ def build_pdf(entries: list[tuple[bytes, int, int]]) -> bytes:
 
 
 def build_pdfs() -> None:
-    """Genere im1.pdf, im2.pdf et documents.pdf (im2 puis im1)."""
-    here = ROOT
     images = {}
     for stem in ("im1", "im2"):
-        jpeg = (here / f"{stem}.jpeg").read_bytes()
+        jpeg = (ROOT / f"{stem}.jpeg").read_bytes()
         width, height = jpeg_size(jpeg)
         images[stem] = (jpeg, width, height)
         pdf = build_pdf([images[stem]])
-        (here / f"{stem}.pdf").write_bytes(pdf)
+        (ROOT / f"{stem}.pdf").write_bytes(pdf)
         print(f"{stem}.pdf : {width}x{height} -> {len(pdf)} octets")
-
     combined = build_pdf([images["im2"], images["im1"]])
-    (here / "documents.pdf").write_bytes(combined)
-    print(f"documents.pdf : 2 pages (im2 puis im1) -> {len(combined)} octets")
+    (ROOT / "documents.pdf").write_bytes(combined)
+    print(f"documents.pdf : 2 pages -> {len(combined)} octets")
 
 
 def make_demo_pdf() -> None:
-    """Genere un document.pdf de demonstration (sans dependance)."""
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -976,11 +1008,10 @@ def make_demo_pdf() -> None:
         b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ]
-
     content = (
         b"BT /F1 20 Tf 70 760 Td (Plan d'action - Equipe Blue) Tj "
-        b"0 -34 Td /F1 12 Tf (Document de demonstration - exercice Red Team / Blue Team) Tj "
-        b"0 -24 Td (Rien de confidentiel ici : c'est un faux document pour le lab.) Tj ET"
+        b"0 -34 Td /F1 12 Tf (Document de demonstration) Tj "
+        b"0 -24 Td (Rien de confidentiel ici : faux document pour le lab.) Tj ET"
     )
     objects.append(
         b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"
@@ -989,8 +1020,13 @@ def make_demo_pdf() -> None:
     print("document.pdf genere")
 
 
+# ---------------------------------------------------------------------------
+# Serveur
+# ---------------------------------------------------------------------------
+
 class QuietServer(ThreadingHTTPServer):
-    """Ignore les deconnexions clients (SSE, onglets fermes) dans les logs."""
+    daemon_threads = True
+    allow_reuse_address = True
 
     def handle_error(self, request, client_address):
         exc = sys.exc_info()[1]
@@ -1002,15 +1038,14 @@ class QuietServer(ThreadingHTTPServer):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--host", default="0.0.0.0",
-                        help="0.0.0.0 = accessible sur le LAN du lab")
-    parser.add_argument("--cert", help="certificat PEM pour HTTPS")
-    parser.add_argument("--key", help="cle privee PEM pour HTTPS")
-    parser.add_argument("--build-pdfs", action="store_true",
-                        help="genere im1.pdf, im2.pdf et documents.pdf puis quitte")
-    parser.add_argument("--make-demo-pdf", action="store_true",
-                        help="genere document.pdf puis quitte")
+    parser.add_argument("--port", type=int, default=PORT,
+                        help="port d'écoute (défaut: $PORT ou 8000)")
+    parser.add_argument("--host", default=HOST,
+                        help="adresse d'écoute (défaut: $HOST ou 0.0.0.0)")
+    parser.add_argument("--cert", help="certificat PEM pour HTTPS local")
+    parser.add_argument("--key", help="clé privée PEM pour HTTPS local")
+    parser.add_argument("--build-pdfs", action="store_true")
+    parser.add_argument("--make-demo-pdf", action="store_true")
     args = parser.parse_args()
 
     if args.build_pdfs:
@@ -1019,6 +1054,9 @@ def main():
     if args.make_demo_pdf:
         make_demo_pdf()
         return
+
+    # Initialise REVISION au nombre d'événements déjà présents.
+    init_revision()
 
     httpd = QuietServer((args.host, args.port), Handler)
 
@@ -1030,19 +1068,21 @@ def main():
         httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
         scheme = "https"
 
-    display_host = "localhost" if args.host == "0.0.0.0" else args.host
-    print(f"Portail : {scheme}://{display_host}:{args.port}/")
-    print(f"Jeton   : {ACCESS_KEY}")
-    print(f"Lien    : {scheme}://{display_host}:{args.port}/?key={ACCESS_KEY}")
-    print(f"Journal : {LOG_FILE}")
-    print(f"Photos  : {CAPTURE_DIR}")
-    print(f"Admin   : {scheme}://{display_host}:{args.port}/login.html?key={ACCESS_KEY}")
-    print(f"         identifiant={ADMIN_USER} mot_de_passe={ADMIN_PASSWORD}")
-    print("Ctrl+C pour arreter.")
+    print(f"Mode     : {'PRODUCTION (Render)' if IS_PROD else 'développement'}")
+    print(f"Portail  : {scheme}://localhost:{args.port}/")
+    print(f"Jeton    : {ACCESS_KEY}")
+    print(f"Lien     : {scheme}://localhost:{args.port}/?key={ACCESS_KEY}")
+    print(f"Journal  : {LOG_FILE}")
+    print(f"Photos   : {CAPTURE_DIR}")
+    print(f"Vidéos   : {VIDEO_DIR}")
+    print(f"Admin    : {scheme}://localhost:{args.port}/login.html?key={ACCESS_KEY}")
+    print(f"           identifiant={ADMIN_USER} mot_de_passe={ADMIN_PASSWORD}")
+    print(f"Révision : {REVISION} événements chargés")
+    print("Ctrl+C pour arrêter.")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        print("\nArret.")
+        print("\nArrêt.")
         httpd.server_close()
 
 

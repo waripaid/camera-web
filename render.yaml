@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: lab-portal
+    runtime: python
+    plan: free
+    buildCommand: pip install --upgrade pip
+    startCommand: python server.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: RENDER
+        value: "true"
+      - key: LAB_KEY
+        generateValue: true          # Render génère une clé aléatoire
+      - key: ADMIN_USER
+        value: admin
+      - key: ADMIN_PASSWORD
+        sync: false                  # À saisir dans le dashboard (secret)
+      - key: LAB_GEO_LOOKUP
+        value: "1"
