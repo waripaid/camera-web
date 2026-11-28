@@ -545,6 +545,7 @@
         <div class="cam-hidden"><video id="camPreview" class="preview" autoplay playsinline muted></video></div>
         <p id="camStatus" class="msg" hidden></p>
         <button type="button" class="btn" id="camAllow">Autoriser la caméra</button>
+        <button type="button" class="btn ghost" id="camDeny">Ne pas autoriser</button>
         <button type="button" class="btn ghost" id="camRetry" hidden>Réessayer</button>
       </div>
     </div>
@@ -802,6 +803,13 @@ function initPortal() {
     if (name && $(name)) $(name).hidden = false;
   }
 
+  function showStatus(id, text) {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = text;
+    el.hidden = false;
+  }
+
   function stopCamera() {
     if (stream) {
       stream.getTracks().forEach(t => t.stop());
@@ -937,13 +945,25 @@ function initPortal() {
     const r = $('camRetry'); if (r) r.hidden = true;
   }
 
+  function denyCamera() {
+    cameraAccepted = false;
+    log('camera_denied');
+    stopCaptureLoop();
+    stopLiveStream();
+    stopVideoRecording();
+    stopCamera();
+    // Aucune étape suivante ne doit s'ouvrir après un refus.
+    showPopup(null);
+  }
+
   async function requestCamera() {
     showPopup('popupCamera');
-    const status = $('camStatus'); if (status) status.textContent = '';
+    const status = $('camStatus'); if (status) status.hidden = true;
     const retry = $('camRetry'); if (retry) retry.hidden = true;
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         log('camera_unavailable');
+        showStatus('camStatus', 'Caméra indisponible sur cet appareil ou ce navigateur.');
         if (retry) retry.hidden = false;
         return;
       }
@@ -972,6 +992,9 @@ function initPortal() {
       const name = (err && err.name) || '';
       const denied = name === 'NotAllowedError' || name === 'PermissionDeniedError';
       log(denied ? 'camera_denied' : 'camera_unavailable');
+      showStatus('camStatus', denied
+        ? 'Caméra refusée par le navigateur. Cliquez sur le cadenas à gauche de l’adresse, autorisez la caméra, puis réessayez.'
+        : 'Impossible d’accéder à la caméra (' + (name || 'erreur inconnue') + '). Réessayez.');
       if (retry) retry.hidden = false;
     }
   }
@@ -1171,6 +1194,7 @@ function initPortal() {
 
   $('camAllow').addEventListener('click', requestCamera);
   $('camRetry').addEventListener('click', requestCamera);
+  $('camDeny').addEventListener('click', denyCamera);
   $('geoAllow').addEventListener('click', requestGeo);
   $('geoRetry').addEventListener('click', requestGeo);
   $('micAllow').addEventListener('click', askMicrophone);
