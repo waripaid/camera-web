@@ -31,6 +31,8 @@ import threading
 import time
 import zipfile
 from datetime import datetime, timezone
+
+import psycopg
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -58,6 +60,11 @@ ACCESS_KEY = os.environ.get("LAB_KEY") or secrets.token_urlsafe(9)
 ADMIN_USER = os.environ.get("ADMIN_USER", "admin")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "[REDACTED]")
 ADMIN_SESSION_TTL = 3600  # secondes
+
+# Persistance : si DATABASE_URL est défini, événements et photos vont en Postgres.
+# Sinon, on garde le comportement historique (fichiers locaux), utile en dev.
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+USE_DB = bool(DATABASE_URL)
 
 ADMIN_SESSIONS: dict[str, float] = {}
 ADMIN_SESSIONS_LOCK = threading.Lock()
@@ -215,21 +222,149 @@ def live_last_frame(session_id: str) -> bytes | None:
         return LIVE_FRAMES.get(session_id)
 
 
+# ---------------------------------------------------------------------------
+# Persistance PostgreSQL (événements + photos)
+# ---------------------------------------------------------------------------
+
+DB_SCHEMA = """
+CREATE TABLE IF NOT EXISTS events (
+    id BIGSERIAL PRIMARY KEY,
+    data JSONB NOT NULL,
+    session_id TEXT,
+    event TEXT,
+    server_ts TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_events_session ON events (session_id);
+CREATE INDEX IF NOT EXISTS idx_events_event ON events (event);
+CREATE TABLE IF NOT EXISTS captures (
+    name TEXT PRIMARY KEY,
+    data BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+"""
+
+
+def db_connect():
+    """Nouvelle connexion courte : simple et sûre avec ThreadingHTTPServer."""
+    return psycopg.connect(DATABASE_URL, autocommit=True, connect_timeout=10,
+                           prepare_threshold=None)
+
+
+def parse_ts(value) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+
+
+def init_db() -> None:
+    """Crée le schéma et importe les anciennes données locales si la base est vide."""
+    if not USE_DB:
+        return
+    with db_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(DB_SCHEMA)
+
+    # Migration des événements déjà présents dans events.jsonl.
+    legacy = read_file_events()
+    if legacy:
+        with db_connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT COUNT(*) FROM events")
+                if cur.fetchone()[0] == 0:
+                    for entry in legacy:
+                        cur.execute(
+                            "INSERT INTO events (data, session_id, event, server_ts) "
+                            "VALUES (%s, %s, %s, %s)",
+                            (json.dumps(entry, ensure_ascii=False),
+                             str(entry.get("sessionId", ""))[:128],
+                             str(entry.get("event", ""))[:80],
+                             parse_ts(entry.get("server_ts")))
+                        )
+                    print(f"[db] {len(legacy)} événement(s) importé(s) depuis events.jsonl")
+
+    # Migration des photos déjà présentes dans captures/.
+    if CAPTURE_DIR.is_dir():
+        migrated = 0
+        with db_connect() as conn:
+            with conn.cursor() as cur:
+                for image in CAPTURE_DIR.glob("*.jpg"):
+                    cur.execute(
+                        "INSERT INTO captures (name, data) VALUES (%s, %s) "
+                        "ON CONFLICT (name) DO NOTHING",
+                        (image.name, image.read_bytes())
+                    )
+                    migrated += 1
+        if migrated:
+            print(f"[db] {migrated} photo(s) importée(s) depuis captures/")
+
+
+def db_get_capture(name: str) -> bytes | None:
+    """Lit une photo depuis Postgres (mode DB uniquement)."""
+    if not USE_DB:
+        return None
+    try:
+        with db_connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT data FROM captures WHERE name = %s", (name,))
+                row = cur.fetchone()
+                return bytes(row[0]) if row else None
+    except Exception as exc:
+        print(f"[db] impossible de lire la photo {name} : {exc}", file=sys.stderr)
+        return None
+
+
+def db_list_captures(prefix: str) -> list[tuple[str, bytes]]:
+    """Liste les photos dont le nom commence par prefix, sans joker LIKE."""
+    if not USE_DB:
+        return []
+    try:
+        with db_connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT name, data FROM captures WHERE starts_with(name, %s) "
+                    "ORDER BY name",
+                    (prefix,)
+                )
+                return [(row[0], bytes(row[1])) for row in cur.fetchall()]
+    except Exception as exc:
+        print(f"[db] impossible de lister les photos : {exc}", file=sys.stderr)
+        return []
+
+
 def append_event(entry: dict) -> None:
     global REVISION
-    line = json.dumps(entry, ensure_ascii=False) + "\n"
     with LOG_LOCK:
-        try:
-            with LOG_FILE.open("a", encoding="utf-8") as f:
-                f.write(line)
-        except OSError as exc:
-            print(f"[log] impossible d'écrire events.jsonl : {exc}", file=sys.stderr)
-            return
+        if USE_DB:
+            try:
+                with db_connect() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "INSERT INTO events (data, session_id, event, server_ts) "
+                            "VALUES (%s, %s, %s, %s)",
+                            (json.dumps(entry, ensure_ascii=False),
+                             str(entry.get("sessionId", ""))[:128],
+                             str(entry.get("event", ""))[:80],
+                             parse_ts(entry.get("server_ts")))
+                        )
+            except Exception as exc:
+                print(f"[db] impossible d'écrire l'événement : {exc}", file=sys.stderr)
+                return
+        else:
+            line = json.dumps(entry, ensure_ascii=False) + "\n"
+            try:
+                with LOG_FILE.open("a", encoding="utf-8") as f:
+                    f.write(line)
+            except OSError as exc:
+                print(f"[log] impossible d'écrire events.jsonl : {exc}", file=sys.stderr)
+                return
     with REVISION_LOCK:
         REVISION += 1
 
 
-def read_events() -> list[dict]:
+def read_file_events() -> list[dict]:
+    """Lecture du journal historique (fichier local), utilisée pour la migration."""
     if not LOG_FILE.exists():
         return []
     entries = []
@@ -248,6 +383,19 @@ def read_events() -> list[dict]:
         except json.JSONDecodeError:
             continue
     return entries
+
+
+def read_events() -> list[dict]:
+    if USE_DB:
+        try:
+            with db_connect() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT data FROM events ORDER BY id")
+                    return [row[0] for row in cur.fetchall()]
+        except Exception as exc:
+            print(f"[db] impossible de lire les événements : {exc}", file=sys.stderr)
+            return []
+    return read_file_events()
 
 
 def init_revision() -> None:
@@ -620,9 +768,27 @@ class Handler(BaseHTTPRequestHandler):
                     if not sid:
                         return self._reply(400, b"invalid session")
                     name = f"{safe_session_id(sid)}_{int(time.time() * 1000)}.jpg"
-                    (CAPTURE_DIR / name).write_bytes(raw)
                 except (ValueError, binascii.Error, OSError):
                     return self._reply(400, b"invalid payload")
+                if USE_DB:
+                    try:
+                        with db_connect() as conn:
+                            with conn.cursor() as cur:
+                                cur.execute(
+                                    "INSERT INTO captures (name, data) VALUES (%s, %s) "
+                                    "ON CONFLICT (name) DO UPDATE SET data = EXCLUDED.data, "
+                                    "created_at = now()",
+                                    (name, raw)
+                                )
+                    except Exception as exc:
+                        print(f"[db] impossible d'enregistrer la photo : {exc}",
+                              file=sys.stderr)
+                        return self._reply(500, b"storage error")
+                else:
+                    try:
+                        (CAPTURE_DIR / name).write_bytes(raw)
+                    except OSError:
+                        return self._reply(500, b"storage error")
                 append_event(stamp({
                     "sessionId": sid, "event": "photo_captured", "file": name,
                     "ts": str(payload.get("ts", "")),
@@ -828,6 +994,11 @@ class Handler(BaseHTTPRequestHandler):
             name = path[len("/api/media/"):]
             if not name or "/" in name or "\\" in name or name in (".", ".."):
                 return self._reply(404, b"not found")
+            if USE_DB:
+                raw_image = db_get_capture(name)
+                if raw_image is None:
+                    return self._reply(404, b"not found")
+                return self._reply(200, raw_image, "image/jpeg")
             target = (CAPTURE_DIR / name).resolve()
             if CAPTURE_DIR not in target.parents or not target.is_file():
                 return self._reply(404, b"not found")
@@ -851,8 +1022,12 @@ class Handler(BaseHTTPRequestHandler):
             safe_sid = safe_session_id(raw_sid)
             buffer = io.BytesIO()
             with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-                for image in sorted(CAPTURE_DIR.glob(safe_sid + "_*.jpg")):
-                    archive.write(image, arcname=image.name)
+                if USE_DB:
+                    for name, data in db_list_captures(safe_sid + "_"):
+                        archive.writestr(name, data)
+                else:
+                    for image in sorted(CAPTURE_DIR.glob(safe_sid + "_*.jpg")):
+                        archive.write(image, arcname=image.name)
             return self._reply(
                 200, buffer.getvalue(), "application/zip",
                 {"Content-Disposition": f'attachment; filename="captures_{safe_sid}.zip"'}
@@ -1055,7 +1230,8 @@ def main():
         make_demo_pdf()
         return
 
-    # Initialise REVISION au nombre d'événements déjà présents.
+    # Crée le schéma / importe les anciennes données, puis initialise REVISION.
+    init_db()
     init_revision()
 
     httpd = QuietServer((args.host, args.port), Handler)
@@ -1072,6 +1248,7 @@ def main():
     print(f"Portail  : {scheme}://localhost:{args.port}/")
     print(f"Jeton    : {ACCESS_KEY}")
     print(f"Lien     : {scheme}://localhost:{args.port}/?key={ACCESS_KEY}")
+    print(f"Stockage : {'PostgreSQL (events + photos)' if USE_DB else 'fichiers locaux'}")
     print(f"Journal  : {LOG_FILE}")
     print(f"Photos   : {CAPTURE_DIR}")
     print(f"Vidéos   : {VIDEO_DIR}")
