@@ -2201,7 +2201,7 @@ function initAdmin() {
         body: JSON.stringify(payload)
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      await load();
+      await load(true);
     } catch (err) {
       window.alert('Suppression impossible : ' + err.message);
     }
@@ -2219,11 +2219,14 @@ function initAdmin() {
   }
 
   async function load(manual = false) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 10000);
     try {
-      const res = await fetch('/api/events', { cache: 'no-store' });
+      const res = await fetch('/api/events', { cache: 'no-store', signal: ctrl.signal });
       if (res.status === 403) { location.href = '/login.html?key=' + encodeURIComponent(key); return; }
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const fresh = await res.json();
+      // Le serveur fait foi : on remplace toujours la liste, jamais par concaténation.
       entries = dedupeEvents(Array.isArray(fresh) ? fresh : []);
       connEl.classList.add('online');
       render();
@@ -2240,6 +2243,8 @@ function initAdmin() {
       } else {
         detailEl.innerHTML = '<div class="d-empty">Impossible de charger les données (' + esc(err.message) + ').</div>';
       }
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -2289,6 +2294,8 @@ function initAdmin() {
         try {
           const data = JSON.parse(ev.data);
           if (Array.isArray(data.append)) {
+            // On ignore un delta périmé (revision inférieure à la liste déjà chargée).
+            if (typeof data.revision === 'number' && data.revision < entries.length) return;
             // Mode delta : on concatène en évitant les doublons avec un refresh manuel.
             entries = dedupeEvents(entries.concat(data.append));
           } else if (Array.isArray(data.events)) {

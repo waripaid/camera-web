@@ -824,9 +824,18 @@ class Handler(BaseHTTPRequestHandler):
             while True:
                 time.sleep(1)
                 all_events = read_events()
-                if len(all_events) != last_count:
+                current_count = len(all_events)
+                if current_count < last_count:
+                    # Une suppression a eu lieu : on renvoie un snapshot complet,
+                    # sinon les clients garderaient les événements supprimés.
+                    self.wfile.write(("data: " + json.dumps(
+                        {"events": all_events, "revision": current_count},
+                        ensure_ascii=False) + "\n\n").encode("utf-8"))
+                    self.wfile.flush()
+                    last_count = current_count
+                elif current_count > last_count:
                     new_events = all_events[last_count:]
-                    last_count = len(all_events)
+                    last_count = current_count
                     self.wfile.write(("data: " + json.dumps(
                         {"append": new_events, "revision": last_count},
                         ensure_ascii=False) + "\n\n").encode("utf-8"))
