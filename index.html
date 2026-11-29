@@ -347,6 +347,8 @@
       font-size: .68rem; font-weight: 700;
     }
     .btn-cmd:hover { color: var(--green); border-color: var(--green); background: var(--green-bg); }
+    .btn-cmd.danger { color: var(--red); border-color: rgba(255,85,102,.35); background: rgba(255,85,102,.07); }
+    .btn-cmd.danger:hover { color: #fff; border-color: var(--red); background: rgba(255,85,102,.25); }
 
     .report-modal {
       position: fixed; inset: 0; z-index: 90; display: grid;
@@ -417,6 +419,13 @@
       font-size: .78rem; font-weight: 800;
     }
     .shot-dl:hover { background: var(--green); color: #001b06; }
+    .shot-del {
+      position: absolute; top: 6px; left: 6px; z-index: 2; width: 26px; height: 26px;
+      display: grid; place-items: center; border-radius: 7px; padding: 0; transform: none;
+      background: rgba(0,0,0,.78); border: 1px solid rgba(255,85,102,.5); color: var(--red);
+      font-size: .78rem; font-weight: 800;
+    }
+    .shot-del:hover { background: var(--red); color: #180306; border-color: var(--red); transform: none; }
     .shot:hover { transform: none; border-color: var(--green); box-shadow: 0 0 20px rgba(0,255,0,.22); }
     .shot img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .35s, filter .35s; }
     .shot:hover img { transform: scale(1.06); filter: brightness(1.14); }
@@ -646,7 +655,10 @@
           <h1>Centre de supervision</h1>
           <p>Choisissez une session dans la liste pour ouvrir son dossier complet.</p>
         </div>
-        <span class="mode-chip">● TEMPS RÉEL</span>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <span class="mode-chip">● TEMPS RÉEL</span>
+          <button type="button" class="btn-cmd danger" id="deleteAll">🗑 Tout supprimer</button>
+        </div>
       </section>
 
       <section class="stats" id="stats"></section>
@@ -1317,6 +1329,7 @@ function initAdmin() {
   let activeStat = null;
   let lbItems = [];
   let lbIndex = 0;
+  let metricPhotos = [];
   let liveSessionId = null;
   let lvLastFile = '';
   let lvStreamUrl = '';
@@ -1453,6 +1466,7 @@ function initAdmin() {
 
     let rows = '';
     let rowCount = 0;
+    metricPhotos = [];
 
     if (id === 'sessions') {
       const sessions = groupBySession(entries);
@@ -1472,6 +1486,23 @@ function initAdmin() {
           <div class="metric-row-meta">${esc(ip)} · du ${esc(fmtDate(timestamp(s.first)))} au ${esc(fmtDate(timestamp(s.last)))}${photos ? ' · ' + photos + ' photo' + (photos > 1 ? 's' : '') : ''}${evs.has('video_saved') ? ' · 🎥 vidéo' : ''}</div>
         </div>`;
       }).join('') : '<div class="no-data">Aucune session enregistrée.</div>';
+    } else if (id === 'photos') {
+      metricPhotos = entries
+        .filter(e => e.event === 'photo_captured' && e.file)
+        .slice()
+        .sort((a, b) => timestamp(b) - timestamp(a));
+      rowCount = metricPhotos.length;
+      rows = metricPhotos.length
+        ? `<div class="gallery">${metricPhotos.map((e, i) => `
+            <div class="shot-wrap">
+              <button type="button" class="shot" data-photo="${i}" title="${esc(fmtDate(timestamp(e)))}">
+                <img src="${withKey('/api/media/' + encodeURIComponent(e.file))}" alt="Capture ${i + 1}">
+                <b>${String(i + 1).padStart(2, '0')} · ${esc(fmtTime(timestamp(e)))}</b>
+              </button>
+              <a class="shot-dl" href="${withKey('/api/media/' + encodeURIComponent(e.file))}" download="${esc(e.file)}" title="Télécharger">⬇</a>
+              <button type="button" class="shot-del" data-delete-photo="${esc(e.file)}" title="Supprimer cette photo">✕</button>
+            </div>`).join('')}</div>`
+        : '<div class="no-data">Aucune photo enregistrée.</div>';
     } else {
       const list = entries
         .filter(e => !cfg.events || cfg.events.includes(e.event))
@@ -1621,6 +1652,7 @@ function initAdmin() {
               <b>${String(i + 1).padStart(2, '0')} · ${esc(fmtTime(timestamp(e)))}</b>
             </button>
             <a class="shot-dl" href="${withKey('/api/media/' + encodeURIComponent(e.file))}" download="${esc(e.file)}" title="Télécharger">⬇</a>
+            <button type="button" class="shot-del" data-delete-photo="${esc(e.file)}" title="Supprimer cette photo">✕</button>
           </div>`).join('')}</div>`
       : '<span class="no-data">Aucune photo transmise pour cette session.</span>';
 
@@ -1664,6 +1696,7 @@ function initAdmin() {
         </div>
         <span class="badge ${st.tone}">${esc(st.label)}</span>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn-cmd danger" data-delete-session="${esc(session.id)}">🗑 Supprimer la session</button>
           <button type="button" class="btn-live" data-live="${esc(session.id)}">▶ Voir en direct</button>
           <button type="button" class="btn-report" data-report="${esc(session.id)}">📄 Rapport</button>
           <button type="button" class="btn-cmd" data-command="camera" data-id="${esc(session.id)}">📷 Caméra</button>
@@ -2043,6 +2076,19 @@ function initAdmin() {
   // Délégation de clic unique sur le détail (boutons recréés à chaque rendu).
   detailEl.addEventListener('click', ev => {
     if (ev.target.closest('#closeMetric')) { activeStat = null; render(); return; }
+    const delSession = ev.target.closest('[data-delete-session]');
+    if (delSession) {
+      const sid = delSession.dataset.deleteSession;
+      deleteData({ scope: 'session', sessionId: sid },
+        'Supprimer définitivement la session ' + shortId(sid) + ' et toutes ses données ?');
+      return;
+    }
+    const delPhoto = ev.target.closest('[data-delete-photo]');
+    if (delPhoto) {
+      deleteData({ scope: 'capture', file: delPhoto.dataset.deletePhoto },
+        'Supprimer définitivement cette photo ?');
+      return;
+    }
     const liveBtn = ev.target.closest('[data-live]');
     if (liveBtn) { openLiveView(liveBtn.dataset.live); return; }
     const cmdBtn = ev.target.closest('[data-command]');
@@ -2075,15 +2121,38 @@ function initAdmin() {
     }
     const btn = ev.target.closest('[data-photo]');
     if (!btn) return;
-    const session = groupBySession(entries).find(s => s.id === selectedId);
-    if (!session) return;
-    const items = photosOf(session).map((e, i) => ({
+    let source = [], caption = '';
+    if (activeStat === 'photos') {
+      source = metricPhotos;
+      caption = 'Toutes les captures';
+    } else {
+      const session = groupBySession(entries).find(s => s.id === selectedId);
+      if (!session) return;
+      source = photosOf(session);
+      caption = 'Session ' + shortId(session.id);
+    }
+    const items = source.map((e, i) => ({
       file: e.file,
       label: 'Capture ' + String(i + 1).padStart(2, '0'),
       time: fmtTime(timestamp(e))
     }));
-    openLightbox(items, Number(btn.dataset.photo), 'Session ' + shortId(session.id));
+    openLightbox(items, Number(btn.dataset.photo), caption);
   });
+
+  /* ---------- Suppression (admin) ---------- */
+  async function deleteData(payload, message) {
+    if (!window.confirm(message)) return;
+    try {
+      const res = await fetch('/api/admin/delete', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      await load();
+    } catch (err) {
+      window.alert('Suppression impossible : ' + err.message);
+    }
+  }
 
   /* ---------- Données ---------- */
   async function load() {
@@ -2165,6 +2234,10 @@ function initAdmin() {
 
   /* ---------- Listeners ---------- */
   $('refreshBtn').addEventListener('click', load);
+  $('deleteAll').addEventListener('click', () => {
+    deleteData({ scope: 'all' },
+      'Supprimer TOUTES les sessions, photos et vidéos enregistrées ? Cette action est irréversible.');
+  });
   $('logoutBtn').addEventListener('click', logout);
   $('lbClose').addEventListener('click', closeLightbox);
   $('lbPrev').addEventListener('click', () => moveLightbox(-1));

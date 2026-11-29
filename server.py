@@ -343,6 +343,171 @@ def db_list_captures(prefix: str) -> list[tuple[str, bytes]]:
         return []
 
 
+def delete_events(*, session_id: str | None = None, file: str | None = None,
+                  all_events: bool = False) -> int:
+    """Supprime des événements en Postgres ou dans events.jsonl."""
+    global REVISION
+    deleted = 0
+    with LOG_LOCK:
+        if USE_DB:
+            try:
+                with db_connect() as conn:
+                    with conn.cursor() as cur:
+                        if all_events:
+                            cur.execute("DELETE FROM events")
+                        elif session_id is not None:
+                            cur.execute(
+                                "DELETE FROM events WHERE session_id = %s",
+                                (session_id[:128],)
+                            )
+                        elif file is not None:
+                            cur.execute(
+                                "DELETE FROM events WHERE data->>'file' = %s",
+                                (file,)
+                            )
+                        deleted = cur.rowcount
+            except Exception as exc:
+                print(f"[db] impossible de supprimer des événements : {exc}",
+                      file=sys.stderr)
+                return 0
+        else:
+            entries = read_file_events()
+            if all_events:
+                kept = []
+            elif session_id is not None:
+                kept = [e for e in entries if e.get("sessionId") != session_id]
+            elif file is not None:
+                kept = [e for e in entries if e.get("file") != file]
+            else:
+                kept = entries
+            deleted = len(entries) - len(kept)
+            try:
+                LOG_FILE.write_text(
+                    "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in kept),
+                    encoding="utf-8"
+                )
+            except OSError as exc:
+                print(f"[log] impossible de réécrire events.jsonl : {exc}",
+                      file=sys.stderr)
+                return 0
+    with REVISION_LOCK:
+        REVISION += 1
+    return deleted
+
+
+def delete_capture(name: str) -> bool:
+    """Supprime une photo et ses événements associés."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+\.jpg", name):
+        return False
+    if USE_DB:
+        try:
+            with db_connect() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM captures WHERE name = %s", (name,))
+        except Exception as exc:
+            print(f"[db] impossible de supprimer la photo {name} : {exc}",
+                  file=sys.stderr)
+            return False
+    else:
+        try:
+            (CAPTURE_DIR / name).unlink(missing_ok=True)
+        except OSError:
+            return False
+    delete_events(file=name)
+    return True
+
+
+def delete_video(name: str) -> bool:
+    """Supprime une vidéo locale et ses événements associés."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+\.webm", name):
+        return False
+    with VIDEO_LOCK:
+        try:
+            (VIDEO_DIR / name).unlink(missing_ok=True)
+        except OSError:
+            return False
+    delete_events(file=name)
+    return True
+
+
+def delete_session_data(sid: str) -> bool:
+    """Supprime une session : événements, photos, vidéo et états en mémoire."""
+    if not sid:
+        return False
+    safe_sid = safe_session_id(sid)
+    delete_events(session_id=sid)
+
+    if USE_DB:
+        try:
+            with db_connect() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "DELETE FROM captures WHERE starts_with(name, %s)",
+                        (safe_sid + "_",)
+                    )
+        except Exception as exc:
+            print(f"[db] impossible de supprimer les photos de {sid} : {exc}",
+                  file=sys.stderr)
+    else:
+        with LOG_LOCK:
+            for image in CAPTURE_DIR.glob(safe_sid + "_*.jpg"):
+                try:
+                    image.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    with VIDEO_LOCK:
+        try:
+            (VIDEO_DIR / (safe_sid + ".webm")).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    with COMMANDS_LOCK:
+        COMMANDS.pop(sid, None)
+    with LIVE_LOCK:
+        LIVE_FRAMES.pop(sid, None)
+        LIVE_SUBSCRIBERS.pop(sid, None)
+    with GEO_CACHE_LOCK:
+        GEO_CACHE.pop(sid, None)
+    return True
+
+
+def delete_all_data() -> bool:
+    """Supprime toutes les données enregistrées (événements, photos, vidéos)."""
+    delete_events(all_events=True)
+
+    if USE_DB:
+        try:
+            with db_connect() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM captures")
+        except Exception as exc:
+            print(f"[db] impossible de supprimer les photos : {exc}", file=sys.stderr)
+    else:
+        with LOG_LOCK:
+            for image in CAPTURE_DIR.glob("*.jpg"):
+                try:
+                    image.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    with VIDEO_LOCK:
+        for video in VIDEO_DIR.glob("*.webm"):
+            try:
+                video.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    with COMMANDS_LOCK:
+        COMMANDS.clear()
+    with LIVE_LOCK:
+        LIVE_FRAMES.clear()
+        LIVE_SUBSCRIBERS.clear()
+    with GEO_CACHE_LOCK:
+        GEO_CACHE.clear()
+    return True
+
+
 def append_event(entry: dict) -> None:
     global REVISION
     with LOG_LOCK:
@@ -734,6 +899,33 @@ class Handler(BaseHTTPRequestHandler):
                 200, json.dumps({"ok": True, "id": command["id"]}).encode(),
                 "application/json"
             )
+
+        if path == "/api/admin/delete":
+            if not self._admin_authorized():
+                return self._reply(403, b'{"error":"login required"}', "application/json")
+            try:
+                payload = self._json_body()
+            except Exception:
+                return self._reply(400, b'{"ok":false}', "application/json")
+            scope = str(payload.get("scope", ""))
+            if scope == "session":
+                sid = str(payload.get("sessionId", ""))[:128]
+                if not sid:
+                    return self._reply(400, b'{"error":"invalid session"}', "application/json")
+                delete_session_data(sid)
+            elif scope == "capture":
+                name = str(payload.get("file", ""))
+                if not delete_capture(name):
+                    return self._reply(400, b'{"error":"invalid file"}', "application/json")
+            elif scope == "video":
+                name = str(payload.get("file", ""))
+                if not delete_video(name):
+                    return self._reply(400, b'{"error":"invalid file"}', "application/json")
+            elif scope == "all":
+                delete_all_data()
+            else:
+                return self._reply(400, b'{"error":"invalid scope"}', "application/json")
+            return self._reply(200, b'{"ok":true}', "application/json")
 
         # ========== 3) ROUTES VISITEUR (cookie OU query OU body) ==========
         if path in ("/api/log", "/api/capture", "/api/geo", "/api/live/frame",
