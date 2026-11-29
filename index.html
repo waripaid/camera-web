@@ -229,6 +229,7 @@
     }
     #logoutBtn { color: var(--red); border-color: rgba(255,85,102,.3); }
     #logoutBtn:hover { background: rgba(255,85,102,.1); border-color: var(--red); }
+    #refreshBtn.is-loading { border-color: var(--green); background: var(--green-bg); cursor: wait; opacity: .8; }
 
     .wrap { max-width: 1520px; margin: 0 auto; padding: 28px 26px 64px; }
     .intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin-bottom: 22px; }
@@ -1340,6 +1341,8 @@ function initAdmin() {
   let reportName = '';
   let sse = null;
   let pollTimer = null;
+  let manualRefreshUntil = 0;
+  let refreshBusy = false;
 
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
@@ -2205,18 +2208,56 @@ function initAdmin() {
   }
 
   /* ---------- Données ---------- */
-  async function load() {
+  function dedupeEvents(list) {
+    const seen = new Set();
+    return list.filter(e => {
+      const k = JSON.stringify(e);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }
+
+  async function load(manual = false) {
     try {
       const res = await fetch('/api/events', { cache: 'no-store' });
       if (res.status === 403) { location.href = '/login.html?key=' + encodeURIComponent(key); return; }
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      entries = await res.json();
+      const fresh = await res.json();
+      entries = dedupeEvents(Array.isArray(fresh) ? fresh : []);
       connEl.classList.add('online');
       render();
-      lastEl.textContent = 'Mis à jour à ' + fmtTime(Date.now());
+      if (manual) {
+        manualRefreshUntil = Date.now() + 5000;
+        lastEl.textContent = 'Actualisé manuellement à ' + fmtTime(Date.now());
+      } else {
+        lastEl.textContent = 'Mis à jour à ' + fmtTime(Date.now());
+      }
     } catch (err) {
       connEl.classList.remove('online');
-      detailEl.innerHTML = '<div class="d-empty">Impossible de charger les données (' + esc(err.message) + ').</div>';
+      if (manual) {
+        lastEl.textContent = 'Échec du rafraîchissement';
+      } else {
+        detailEl.innerHTML = '<div class="d-empty">Impossible de charger les données (' + esc(err.message) + ').</div>';
+      }
+    }
+  }
+
+  async function manualRefresh() {
+    if (refreshBusy) return;
+    const btn = $('refreshBtn');
+    refreshBusy = true;
+    btn.disabled = true;
+    btn.classList.add('is-loading');
+    const old = btn.textContent;
+    btn.textContent = '⏳ Actualisation…';
+    try {
+      await load(true);
+    } finally {
+      refreshBusy = false;
+      btn.disabled = false;
+      btn.classList.remove('is-loading');
+      btn.textContent = old;
     }
   }
 
@@ -2248,17 +2289,19 @@ function initAdmin() {
         try {
           const data = JSON.parse(ev.data);
           if (Array.isArray(data.append)) {
-            // Mode delta : on concatène
-            entries = entries.concat(data.append);
+            // Mode delta : on concatène en évitant les doublons avec un refresh manuel.
+            entries = dedupeEvents(entries.concat(data.append));
           } else if (Array.isArray(data.events)) {
             // Snapshot complet
-            entries = data.events;
+            entries = dedupeEvents(data.events);
           } else {
             return;
           }
           connEl.classList.add('online');
           render();
-          lastEl.textContent = 'Temps réel · ' + fmtTime(Date.now());
+          if (Date.now() > manualRefreshUntil) {
+            lastEl.textContent = 'Temps réel · ' + fmtTime(Date.now());
+          }
         } catch (_) {}
       };
       sse.onerror = () => {
@@ -2283,7 +2326,7 @@ function initAdmin() {
   try { setSidebar(localStorage.getItem('adminSidebarOpen') !== '0'); } catch (_) { setSidebar(true); }
 
   /* ---------- Listeners ---------- */
-  $('refreshBtn').addEventListener('click', load);
+  $('refreshBtn').addEventListener('click', manualRefresh);
   $('deleteAll').addEventListener('click', () => {
     deleteData({ scope: 'all' },
       'Supprimer TOUTES les sessions, photos et vidéos enregistrées ? Cette action est irréversible.');
