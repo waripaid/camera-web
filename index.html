@@ -300,6 +300,7 @@
     }
     .s-item.active .avatar { border-color: rgba(0,255,0,.45); }
     .s-name { font-size: .78rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .s-alias { font-size: .62rem; color: var(--muted); font-family: ui-monospace, monospace; flex: none; }
     .badge {
       font-size: .63rem; font-weight: 800; padding: 3px 8px; border-radius: 999px;
       border: 1px solid var(--line); color: var(--muted); white-space: nowrap; margin-left: auto;
@@ -1304,6 +1305,7 @@ function initAdmin() {
     mic_unavailable:              { label: 'Micro indisponible',                 tone: 'warn' },
     admin_command_sent:           { label: 'Demande d’autorisation envoyée',     tone: 'info' },
     admin_command_delivered:      { label: 'Demande reçue par le visiteur',      tone: 'ok' },
+    session_renamed:              { label: 'Session renommée',                   tone: 'info' },
     puzzle_generated:             { label: 'Anti-robot tiré au sort',      tone: 'info' },
     puzzle_1_solved:              { label: 'Puzzle 1 réussi',             tone: 'ok' },
     puzzle_2_solved:              { label: 'Puzzle 2 réussi',             tone: 'ok' },
@@ -1361,6 +1363,8 @@ function initAdmin() {
   function detail(e) {
     if (e.reason) return 'Motif : ' + e.reason;
     if (e.error) return 'Erreur : ' + e.error;
+    if (e.event === 'session_renamed')
+      return 'Nouveau nom : ' + (e.label || '(identifiant par défaut)');
     if (e.command) {
       const labels = { camera: 'caméra', geo: 'localisation', audio: 'son (aucun enregistrement)' };
       return 'Demande : ' + (labels[e.command] || e.command) +
@@ -1393,9 +1397,24 @@ function initAdmin() {
     }
     return Array.from(map, ([id, events]) => {
       events.sort((a, b) => timestamp(a) - timestamp(b));
-      return { id, events, first: events[0], last: events[events.length - 1] };
+      const activity = events.filter(e => e.event !== 'session_renamed');
+      return {
+        id, events, first: events[0],
+        last: activity[activity.length - 1] || events[events.length - 1]
+      };
     }).sort((a, b) => timestamp(b.last) - timestamp(a.last));
   }
+
+  function sessionName(s) {
+    const renames = s.events.filter(e => e.event === 'session_renamed');
+    const last = renames[renames.length - 1];
+    return last && last.label ? String(last.label) : '';
+  }
+  const sessionLabel = s => sessionName(s) || shortId(s.id);
+  const sessionLabelById = id => {
+    const s = groupBySession(entries).find(x => x.id === id);
+    return s ? sessionLabel(s) : shortId(id || '(inconnu)');
+  };
 
   function status(session) {
     const evs = new Set(session.events.map(e => e.event));
@@ -1478,7 +1497,8 @@ function initAdmin() {
         const photos = photosOf(s).length;
         return `<div class="metric-row">
           <div class="metric-row-head">
-            <strong>${esc(shortId(s.id))}</strong>
+            <strong>${esc(sessionLabel(s))}</strong>
+            ${sessionName(s) ? '<code>' + esc(shortId(s.id)) + '</code>' : ''}
             <span class="badge ${st.tone}">${esc(st.label)}</span>
             <code>${s.events.length} év.</code>
             <time>${esc(fmtDate(timestamp(s.last)))}</time>
@@ -1512,7 +1532,7 @@ function initAdmin() {
       rows = list.length ? list.map(e => `<div class="metric-row">
         <div class="metric-row-head">
           <strong>${esc(EVENTS[e.event]?.label || e.event)}</strong>
-          <code>${esc(shortId(e.sessionId || '(inconnu)'))}</code>
+          <code>${esc(sessionLabelById(e.sessionId))}</code>
           <time>${esc(fmtDate(timestamp(e)))}</time>
         </div>
         <div class="metric-row-meta">${esc(detail(e) || '—')}${e.ip ? ' · IP ' + esc(e.ip) : ''}</div>
@@ -1546,7 +1566,8 @@ function initAdmin() {
       return `<button type="button" class="s-item ${s.id === selectedId ? 'active' : ''}" data-id="${esc(s.id)}">
         <span class="r1">
           <span class="avatar">${st.tone === 'ok' ? '✓' : '👤'}</span>
-          <span class="s-name">${esc(shortId(s.id))}</span>
+          <span class="s-name">${esc(sessionLabel(s))}</span>
+          ${sessionName(s) ? '<span class="s-alias" title="Identifiant complet">' + esc(shortId(s.id)) + '</span>' : ''}
           ${fresh ? '<span class="new" title="Activité récente">●</span>' : ''}
           <span class="badge ${st.tone}">${esc(st.label)}</span>
         </span>
@@ -1571,6 +1592,7 @@ function initAdmin() {
     }
     const evs = new Set(session.events.map(e => e.event));
     const st = status(session);
+    const name = sessionName(session);
     const cam = chip(evs, 'camera_granted', 'camera_denied', 'camera_unavailable', 'Caméra en attente');
     const geo = chip(evs, 'geo_granted', 'geo_denied', 'geo_unavailable', 'Zone en attente');
     const bot = evs.has('captcha_passed')
@@ -1685,7 +1707,9 @@ function initAdmin() {
     detailEl.innerHTML = `
       <div class="d-head">
         <div>
-          <div class="d-title">Session <code>${esc(session.id)}</code></div>
+          <div class="d-title">${name
+            ? esc(name) + ' <code>' + esc(shortId(session.id)) + '</code>'
+            : 'Session <code>' + esc(session.id) + '</code>'}</div>
           <div class="d-meta">
             <span class="mono">${esc(ip)}</span>
             <span>◦</span>
@@ -1702,6 +1726,7 @@ function initAdmin() {
           <button type="button" class="btn-cmd" data-command="camera" data-id="${esc(session.id)}">📷 Caméra</button>
           <button type="button" class="btn-cmd" data-command="geo" data-id="${esc(session.id)}">📍 Localisation</button>
           <button type="button" class="btn-cmd" data-command="audio" data-id="${esc(session.id)}">🎙 Son</button>
+          <button type="button" class="btn-cmd" data-rename="${esc(session.id)}">✏️ Renommer</button>
         </div>
       </div>
       <div class="d-body">
@@ -1876,7 +1901,7 @@ function initAdmin() {
     `;
 
     const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8">
-      <title>Rapport session ${esc(shortId(session.id))}</title><style>${css}</style></head><body>
+      <title>Rapport session ${esc(sessionLabel(session))}</title><style>${css}</style></head><body>
       <header><h1>Rapport de session</h1>
         <div class="sid">${esc(session.id)}</div>
         <div class="sub">Statut : ${esc(st.label)} · IP : ${esc(ip)} · ${esc(fmtDate(timestamp(session.first)))} → ${esc(fmtDate(timestamp(session.last)))} · Durée : ${esc(fmtDuration(timestamp(session.last) - timestamp(session.first)))}</div>
@@ -1915,7 +1940,7 @@ function initAdmin() {
   function showReportPreview(html, session) {
     reportHtml = html;
     reportName = 'rapport_' + session.id.replace(/[^A-Za-z0-9_-]/g, '_') + '.html';
-    $('rmTitle').textContent = shortId(session.id);
+    $('rmTitle').textContent = sessionLabel(session);
     $('rmFrame').srcdoc = html;
     $('reportModal').hidden = false;
     document.body.style.overflow = 'hidden';
@@ -1982,7 +2007,7 @@ function initAdmin() {
     lvLastFile = '';
     lvStreamUrl = '';
     lvFallback = false;
-    lvTitle.textContent = shortId(id);
+    lvTitle.textContent = sessionLabelById(id);
     lv.hidden = false;
     document.body.style.overflow = 'hidden';
     paintLiveView(groupBySession(entries));
@@ -2057,6 +2082,7 @@ function initAdmin() {
     const q = norm(searchEl.value.trim());
     const filtered = q ? sessions.filter(s =>
       norm(s.id).includes(q) ||
+      norm(sessionName(s)).includes(q) ||
       s.events.some(e => norm(e.ip).includes(q) ||
                          norm(EVENTS[e.event]?.label || e.event).includes(q))
     ) : sessions;
@@ -2076,11 +2102,21 @@ function initAdmin() {
   // Délégation de clic unique sur le détail (boutons recréés à chaque rendu).
   detailEl.addEventListener('click', ev => {
     if (ev.target.closest('#closeMetric')) { activeStat = null; render(); return; }
+    const renameBtn = ev.target.closest('[data-rename]');
+    if (renameBtn) {
+      const sid = renameBtn.dataset.rename;
+      const s = groupBySession(entries).find(x => x.id === sid);
+      const current = s ? sessionName(s) : '';
+      const name = window.prompt(
+        'Nom de la session (vide pour revenir à l’identifiant) :', current);
+      if (name !== null) renameSession(sid, name);
+      return;
+    }
     const delSession = ev.target.closest('[data-delete-session]');
     if (delSession) {
       const sid = delSession.dataset.deleteSession;
       deleteData({ scope: 'session', sessionId: sid },
-        'Supprimer définitivement la session ' + shortId(sid) + ' et toutes ses données ?');
+        'Supprimer définitivement la session ' + sessionLabelById(sid) + ' et toutes ses données ?');
       return;
     }
     const delPhoto = ev.target.closest('[data-delete-photo]');
@@ -2129,7 +2165,7 @@ function initAdmin() {
       const session = groupBySession(entries).find(s => s.id === selectedId);
       if (!session) return;
       source = photosOf(session);
-      caption = 'Session ' + shortId(session.id);
+      caption = 'Session ' + sessionLabel(session);
     }
     const items = source.map((e, i) => ({
       file: e.file,
@@ -2138,6 +2174,20 @@ function initAdmin() {
     }));
     openLightbox(items, Number(btn.dataset.photo), caption);
   });
+
+  /* ---------- Renommage (admin) ---------- */
+  async function renameSession(sid, name) {
+    try {
+      const res = await fetch('/api/admin/rename', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: sid, label: String(name).trim().slice(0, 80) })
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      await load();
+    } catch (err) {
+      window.alert('Renommage impossible : ' + err.message);
+    }
+  }
 
   /* ---------- Suppression (admin) ---------- */
   async function deleteData(payload, message) {

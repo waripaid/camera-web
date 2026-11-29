@@ -100,7 +100,7 @@ ALLOWED_FIELDS = {
     "country", "countryCode", "region", "department", "city", "commune",
     "district", "postcode", "road", "displayName", "pois", "error",
     "codec", "duration", "bytes",
-    "command", "commandId",
+    "command", "commandId", "label",
 }
 
 ALLOWED_EVENTS = {
@@ -897,6 +897,28 @@ class Handler(BaseHTTPRequestHandler):
             }, self))
             return self._reply(
                 200, json.dumps({"ok": True, "id": command["id"]}).encode(),
+                "application/json"
+            )
+
+        if path == "/api/admin/rename":
+            if not self._admin_authorized():
+                return self._reply(403, b'{"error":"login required"}', "application/json")
+            try:
+                payload = self._json_body()
+            except Exception:
+                return self._reply(400, b'{"ok":false}', "application/json")
+            sid = str(payload.get("sessionId", ""))[:128]
+            label = str(payload.get("label", "")).strip()[:80]
+            if not sid:
+                return self._reply(400, b'{"error":"invalid session"}', "application/json")
+            append_event(stamp({
+                "sessionId": sid,
+                "event": "session_renamed",
+                "label": label,
+            }, self))
+            return self._reply(
+                200,
+                json.dumps({"ok": True, "label": label}, ensure_ascii=False).encode("utf-8"),
                 "application/json"
             )
 
