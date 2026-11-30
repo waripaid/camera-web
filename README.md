@@ -165,10 +165,12 @@ l'expiration du plan gratuit PostgreSQL.
 L'espace admin fournit une plateforme d'investigation **technique** : domaines
 (RDAP/DNS/certificats), réputation géographique des IP, validation technique
 e-mail/téléphone, EXIF des photos collectées, dossiers d'enquête avec preuves,
-chronologie, graphes d'enquête personnalisés (nœuds, liens, positions, SVG),
-historique, export JSON et rapport imprimable (PDF via le navigateur). Les
-résultats sont mis en cache 24 h et aucune requête n'est envoyée directement au
-site analysé.
+chronologie et graphes d'enquête personnalisés. L'éditeur de graphe permet de
+placer un nœud au clic, de le déplacer, de créer des liens en deux clics, de
+zoomer/déplacer la vue, d'appliquer une disposition en grille ou circulaire et
+d'exporter le résultat en SVG. Historique, export JSON et rapport imprimable
+(PDF via le navigateur) complètent l'ensemble. Les résultats sont mis en cache
+24 h et aucune requête n'est envoyée directement au site analysé.
 
 La plateforme ne réalise pas de profilage de particuliers (recherche de profils
 sociaux à partir d'un nom, d'un e-mail ou d'un numéro, anciennes identités,
