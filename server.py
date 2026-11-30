@@ -714,8 +714,17 @@ def enrich_geo_async(session_id: str, lat: float, lon: float, ip: str) -> None:
     threading.Thread(target=worker, daemon=True).start()
 
 
+def _osint_fetch(url: str) -> dict:
+    req = Request(url, headers={
+        "User-Agent": "LabPortal-OSINT/1.0",
+        "Accept": "application/json",
+    })
+    with urlopen(req, timeout=6) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
 def osint_lookup_ip(ip: str) -> dict:
-    """Enrichit une IP via ip-api.com (API publique, sans clé) avec cache 24 h."""
+    """Enrichit une IP via des API publiques sans clé, avec cache 24 h."""
     ip = ip.strip()
     try:
         ipaddress.ip_address(ip)
@@ -730,38 +739,67 @@ def osint_lookup_ip(ip: str) -> dict:
             cached["cached"] = True
             return cached
 
-    url = ("https://ip-api.com/json/" + quote(ip) +
-           "?fields=status,message,country,countryCode,regionName,city,zip,"
-           "lat,lon,timezone,isp,org,as,mobile,hosting,query")
+    result = None
+
+    # Fournisseur principal : ipwho.is
     try:
-        req = Request(url, headers={"User-Agent": "LabPortal-OSINT/1.0"})
-        with urlopen(req, timeout=6) as resp:
-            payload = json.loads(resp.read().decode("utf-8", "replace"))
-    except Exception as exc:
-        return {"ok": False, "error": "Service indisponible",
-                "detail": type(exc).__name__}
+        p = _osint_fetch("https://ipwho.is/" + quote(ip))
+        if p.get("success"):
+            conn = p.get("connection") or {}
+            tz = p.get("timezone") or {}
+            result = {
+                "ok": True, "ip": ip,
+                "country": p.get("country"), "countryCode": p.get("country_code"),
+                "region": p.get("region"), "city": p.get("city"),
+                "zip": p.get("postal"), "lat": p.get("latitude"),
+                "lon": p.get("longitude"), "timezone": tz.get("id"),
+                "isp": conn.get("isp"), "org": conn.get("org"),
+                "as": conn.get("asn"), "mobile": bool(conn.get("mobile")),
+                "hosting": bool(conn.get("hosting")), "source": "ipwho.is",
+            }
+    except Exception:
+        pass
 
-    if payload.get("status") != "success":
-        return {"ok": False, "error": payload.get("message", "introuvable")}
+    # Secours : freeipapi.com
+    if result is None:
+        try:
+            p = _osint_fetch("https://freeipapi.com/api/json/" + quote(ip))
+            if p.get("ipAddress") or p.get("ip"):
+                zones = p.get("timeZones") or []
+                result = {
+                    "ok": True, "ip": ip,
+                    "country": p.get("countryName"), "countryCode": p.get("countryCode"),
+                    "region": p.get("regionName"), "city": p.get("cityName"),
+                    "zip": p.get("zipCode"), "lat": p.get("latitude"),
+                    "lon": p.get("longitude"), "timezone": zones[0] if zones else None,
+                    "isp": p.get("asnOrganization"), "org": p.get("asnOrganization"),
+                    "as": p.get("asn"), "mobile": False,
+                    "hosting": bool(p.get("isProxy")), "source": "freeipapi.com",
+                }
+        except Exception:
+            pass
 
-    result = {
-        "ok": True,
-        "ip": ip,
-        "country": payload.get("country"),
-        "countryCode": payload.get("countryCode"),
-        "region": payload.get("regionName"),
-        "city": payload.get("city"),
-        "zip": payload.get("zip"),
-        "lat": payload.get("lat"),
-        "lon": payload.get("lon"),
-        "timezone": payload.get("timezone"),
-        "isp": payload.get("isp"),
-        "org": payload.get("org"),
-        "as": payload.get("as"),
-        "mobile": bool(payload.get("mobile")),
-        "hosting": bool(payload.get("hosting")),
-        "cached": False,
-    }
+    # Dernier recours : ip-api.com
+    if result is None:
+        try:
+            p = _osint_fetch("https://ip-api.com/json/" + quote(ip))
+            if p.get("status") == "success":
+                result = {
+                    "ok": True, "ip": ip,
+                    "country": p.get("country"), "countryCode": p.get("countryCode"),
+                    "region": p.get("regionName"), "city": p.get("city"),
+                    "zip": p.get("zip"), "lat": p.get("lat"), "lon": p.get("lon"),
+                    "timezone": p.get("timezone"), "isp": p.get("isp"),
+                    "org": p.get("org"), "as": p.get("as"),
+                    "mobile": bool(p.get("mobile")), "hosting": bool(p.get("hosting")),
+                    "source": "ip-api.com",
+                }
+        except Exception:
+            pass
+
+    if result is None:
+        return {"ok": False, "error": "Aucun service d’enrichissement disponible"}
+    result["cached"] = False
     with OSINT_CACHE_LOCK:
         OSINT_IP_CACHE[ip] = (now, result)
     return result

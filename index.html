@@ -2363,7 +2363,7 @@ function initAdmin() {
       ['Hébergement', data.hosting ? 'oui' : 'non'],
       ['Coordonnées', (data.lat !== undefined && data.lon !== undefined)
         ? Number(data.lat).toFixed(4) + ', ' + Number(data.lon).toFixed(4) : ''],
-      ['Source', data.cached ? 'cache (24 h)' : 'ip-api.com'],
+      ['Source', (data.source || 'ip-api.com') + (data.cached ? ' · cache 24 h' : '')],
     ];
     grid.innerHTML = fields.map(([label, value]) =>
       `<div><span>${esc(label)}</span>${esc(value || '—')}</div>`).join('');
