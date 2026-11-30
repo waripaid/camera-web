@@ -370,6 +370,40 @@
       overflow: hidden; box-shadow: var(--shadow);
     }
     .rm-frame-wrap iframe { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
+
+    .osint-body {
+      max-width: 1180px; width: 100%; min-height: 0; margin: 0 auto;
+      display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px;
+    }
+    .osint-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+    .osint-tab.active { color: var(--green); border-color: var(--green); background: var(--green-bg); }
+    .osint-content { overflow-y: auto; padding-right: 4px; }
+    .osint-card {
+      background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px;
+      padding: 13px 15px; margin-bottom: 10px;
+    }
+    .osint-card h3 { margin: 0 0 9px; font-size: .85rem; display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+    .osint-card h3 code { color: var(--green); font-size: .76rem; }
+    .osint-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 9px; }
+    .osint-grid > div { font-size: .75rem; word-break: break-word; }
+    .osint-grid span {
+      display: block; font-size: .62rem; color: var(--muted);
+      text-transform: uppercase; letter-spacing: .06em; margin-bottom: 3px;
+    }
+    .osint-links { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 11px; }
+    .osint-links a {
+      font-size: .68rem; color: var(--green); text-decoration: none;
+      border: 1px solid var(--line); border-radius: 7px; padding: 5px 9px; background: var(--panel);
+    }
+    .osint-links a:hover { border-color: var(--green); background: var(--green-bg); }
+    .osint-loading { font-size: .74rem; color: var(--muted); }
+    .osint-row {
+      width: 100%; text-align: left; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+      padding: 11px 13px; margin-bottom: 8px; transform: none;
+    }
+    .osint-row:hover { transform: none; border-color: var(--green); }
+    .osint-row small { color: var(--muted); font-size: .68rem; }
     .chips { display: flex; gap: 8px; flex-wrap: wrap; }
     .chip {
       font-size: .73rem; font-weight: 650; padding: 6px 11px; border-radius: 8px;
@@ -646,6 +680,7 @@
       <div class="top-actions">
         <button type="button" id="toggleSide">☰ Sessions</button>
         <span class="conn" id="connBadge"><span class="live-dot"></span><span id="lastUpdate">—</span></span>
+        <button type="button" id="osintBtn">🔎 OSINT</button>
         <button type="button" id="refreshBtn">↻ Rafraîchir</button>
         <button type="button" id="logoutBtn">Déconnexion</button>
       </div>
@@ -725,6 +760,24 @@
         </div>
       </div>
       <div class="rm-frame-wrap"><iframe id="rmFrame" title="Aperçu du rapport"></iframe></div>
+    </div>
+
+    <div class="report-modal" id="osintModal" hidden>
+      <div class="rm-head">
+        <h2>🔎 OSINT · <code id="osintTitle">—</code></h2>
+        <div class="rm-actions">
+          <button type="button" class="btn-cmd" id="osintExport">⬇ Export JSON</button>
+          <button type="button" class="btn-cmd" id="osintClose">✕ Fermer</button>
+        </div>
+      </div>
+      <div class="osint-body">
+        <div class="osint-tabs">
+          <button type="button" class="osint-tab active" data-tab="ips">📡 Adresses IP</button>
+          <button type="button" class="osint-tab" data-tab="links">🔗 Corrélations</button>
+          <button type="button" class="osint-tab" data-tab="fingerprints">🖥 Empreintes</button>
+        </div>
+        <div class="osint-content" id="osintContent"></div>
+      </div>
     </div>
   </template>
   
@@ -1343,6 +1396,9 @@ function initAdmin() {
   let pollTimer = null;
   let manualRefreshUntil = 0;
   let refreshBusy = false;
+  let osintFocus = null;
+  let osintTab = 'ips';
+  const ipCache = new Map();
 
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
@@ -1730,6 +1786,7 @@ function initAdmin() {
           <button type="button" class="btn-cmd" data-command="geo" data-id="${esc(session.id)}">📍 Localisation</button>
           <button type="button" class="btn-cmd" data-command="audio" data-id="${esc(session.id)}">🎙 Son</button>
           <button type="button" class="btn-cmd" data-rename="${esc(session.id)}">✏️ Renommer</button>
+          <button type="button" class="btn-cmd" data-osint="${esc(session.id)}">🔎 OSINT</button>
         </div>
       </div>
       <div class="d-body">
@@ -2105,6 +2162,8 @@ function initAdmin() {
   // Délégation de clic unique sur le détail (boutons recréés à chaque rendu).
   detailEl.addEventListener('click', ev => {
     if (ev.target.closest('#closeMetric')) { activeStat = null; render(); return; }
+    const osintBtn = ev.target.closest('[data-osint]');
+    if (osintBtn) { openOsint(osintBtn.dataset.osint); return; }
     const renameBtn = ev.target.closest('[data-rename]');
     if (renameBtn) {
       const sid = renameBtn.dataset.rename;
@@ -2205,6 +2264,194 @@ function initAdmin() {
     } catch (err) {
       window.alert('Suppression impossible : ' + err.message);
     }
+  }
+
+  /* ---------- OSINT ---------- */
+  const osintModal = $('osintModal'), osintContent = $('osintContent'), osintTitle = $('osintTitle');
+
+  function osintSessions() {
+    const all = groupBySession(entries);
+    return osintFocus ? all.filter(s => s.id === osintFocus) : all;
+  }
+  function ipsOf(s) {
+    return [...new Set(s.events.map(e => e.ip).filter(Boolean))];
+  }
+  function fingerprintOf(s) {
+    const d = s.events.find(e => e.userAgent || e.browser || e.screen);
+    if (!d) return '';
+    return [d.browser, d.os, d.screen, d.platform, d.language, d.timezone]
+      .filter(Boolean).join(' · ');
+  }
+  function searchLink(label, query, engine) {
+    const q = encodeURIComponent(query);
+    const urls = {
+      google: 'https://www.google.com/search?q=' + q,
+      bing: 'https://www.bing.com/search?q=' + q,
+      ddg: 'https://duckduckgo.com/?q=' + q,
+    };
+    return `<a href="${urls[engine]}" target="_blank" rel="noopener">${esc(label)} ↗</a>`;
+  }
+
+  function openOsint(sessionId = null) {
+    osintFocus = sessionId || null;
+    osintTitle.textContent = sessionId ? sessionLabelById(sessionId) : 'Vue globale';
+    osintModal.hidden = false;
+    document.body.style.overflow = 'hidden';
+    renderOsint();
+  }
+  function closeOsint() {
+    osintModal.hidden = true;
+    document.body.style.overflow = '';
+  }
+  function renderOsint() {
+    osintModal.querySelectorAll('[data-tab]').forEach(b => {
+      b.classList.toggle('active', b.dataset.tab === osintTab);
+    });
+    if (osintTab === 'ips') renderOsintIps();
+    else if (osintTab === 'links') renderOsintLinks();
+    else renderOsintFingerprints();
+  }
+
+  function renderOsintIps() {
+    const byIp = new Map();
+    for (const s of osintSessions()) {
+      for (const ip of ipsOf(s)) {
+        if (!byIp.has(ip)) byIp.set(ip, []);
+        byIp.get(ip).push(s);
+      }
+    }
+    if (!byIp.size) {
+      osintContent.innerHTML = '<div class="no-data">Aucune adresse IP dans les données collectées.</div>';
+      return;
+    }
+    osintContent.innerHTML = Array.from(byIp, ([ip, list]) => `
+      <div class="osint-card">
+        <h3>📡 ${esc(ip)} <code>${list.length} session${list.length > 1 ? 's' : ''}</code></h3>
+        <div class="osint-grid" data-ip-grid="${esc(ip)}">
+          <div class="osint-loading" style="grid-column:1/-1">⏳ Enrichissement en cours…</div>
+        </div>
+        <div class="osint-links">
+          ${searchLink('Google', ip, 'google')}
+          ${searchLink('Bing', ip, 'bing')}
+          ${searchLink('DuckDuckGo', ip, 'ddg')}
+          <a href="https://ipinfo.io/${encodeURIComponent(ip)}" target="_blank" rel="noopener">ipinfo.io ↗</a>
+        </div>
+      </div>`).join('');
+    for (const ip of byIp.keys()) enrichIp(ip);
+  }
+
+  function paintIp(ip, data) {
+    let grid = null;
+    osintContent.querySelectorAll('[data-ip-grid]').forEach(el => {
+      if (el.dataset.ipGrid === ip) grid = el;
+    });
+    if (!grid) return;
+    if (!data || !data.ok) {
+      grid.innerHTML = '<div class="osint-loading">⚠ ' +
+        esc((data && data.error) || 'indisponible') + '</div>';
+      return;
+    }
+    const fields = [
+      ['Pays', data.country ? data.country + (data.countryCode ? ' (' + data.countryCode + ')' : '') : ''],
+      ['Ville / région', [data.city, data.region].filter(Boolean).join(' · ')],
+      ['Code postal', data.zip],
+      ['Fuseau', data.timezone],
+      ['Fournisseur', data.isp],
+      ['Organisation', data.org],
+      ['ASN', data.as],
+      ['Mobile', data.mobile ? 'oui' : 'non'],
+      ['Hébergement', data.hosting ? 'oui' : 'non'],
+      ['Coordonnées', (data.lat !== undefined && data.lon !== undefined)
+        ? Number(data.lat).toFixed(4) + ', ' + Number(data.lon).toFixed(4) : ''],
+      ['Source', data.cached ? 'cache (24 h)' : 'ip-api.com'],
+    ];
+    grid.innerHTML = fields.map(([label, value]) =>
+      `<div><span>${esc(label)}</span>${esc(value || '—')}</div>`).join('');
+  }
+
+  async function enrichIp(ip) {
+    if (ipCache.has(ip)) { paintIp(ip, ipCache.get(ip)); return; }
+    try {
+      const res = await fetch('/api/admin/osint/ip?ip=' + encodeURIComponent(ip),
+        { cache: 'no-store' });
+      const data = await res.json();
+      ipCache.set(ip, data);
+      paintIp(ip, data);
+    } catch (_) {
+      paintIp(ip, { ok: false, error: 'lookup indisponible' });
+    }
+  }
+
+  function osintSessionRow(s) {
+    return `<button type="button" class="osint-row" data-osint-session="${esc(s.id)}">
+      <strong>${esc(sessionLabel(s))}</strong>
+      <small>${esc(ipsOf(s).join(', ') || 'IP inconnue')} · ${esc(fmtDate(timestamp(s.last)))}</small>
+    </button>`;
+  }
+
+  function renderOsintLinks() {
+    const groups = new Map();
+    for (const s of osintSessions()) {
+      for (const ip of ipsOf(s)) {
+        const k = 'ip:' + ip;
+        if (!groups.has(k)) groups.set(k, { label: 'Adresse IP ' + ip, items: [] });
+        groups.get(k).items.push(s);
+      }
+      const fp = fingerprintOf(s);
+      if (fp) {
+        const k = 'fp:' + fp;
+        if (!groups.has(k)) groups.set(k, { label: 'Empreinte ' + fp, items: [] });
+        groups.get(k).items.push(s);
+      }
+    }
+    const shared = Array.from(groups.values()).filter(g => g.items.length > 1);
+    osintContent.innerHTML = shared.length
+      ? shared.map(g => `<div class="osint-card">
+          <h3>🔗 ${esc(g.label)} <code>${g.items.length} sessions liées</code></h3>
+          ${g.items.map(osintSessionRow).join('')}
+        </div>`).join('')
+      : '<div class="no-data">Aucune session partageant une IP ou une empreinte.</div>';
+  }
+
+  function renderOsintFingerprints() {
+    const byFp = new Map();
+    for (const s of osintSessions()) {
+      const fp = fingerprintOf(s);
+      if (!fp) continue;
+      if (!byFp.has(fp)) byFp.set(fp, []);
+      byFp.get(fp).push(s);
+    }
+    osintContent.innerHTML = byFp.size
+      ? Array.from(byFp, ([fp, list]) => `<div class="osint-card">
+          <h3>🖥 ${esc(fp)} <code>${list.length} session${list.length > 1 ? 's' : ''}</code></h3>
+          ${list.map(osintSessionRow).join('')}
+          <div class="osint-links">${searchLink('Rechercher cette empreinte', fp, 'google')}</div>
+        </div>`).join('')
+      : '<div class="no-data">Aucune empreinte d’appareil collectée.</div>';
+  }
+
+  function exportOsint() {
+    const report = {
+      generatedAt: new Date().toISOString(),
+      scope: osintFocus || 'all',
+      sessions: osintSessions().map(s => ({
+        id: s.id,
+        name: sessionName(s),
+        first: new Date(timestamp(s.first)).toISOString(),
+        last: new Date(timestamp(s.last)).toISOString(),
+        events: s.events.length,
+        ips: ipsOf(s),
+        fingerprint: fingerprintOf(s),
+      })),
+      ipEnrichment: Array.from(ipCache, ([ip, data]) => ({ ip, data })),
+    };
+    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'osint-rapport.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
 
   /* ---------- Données ---------- */
@@ -2333,6 +2580,22 @@ function initAdmin() {
   try { setSidebar(localStorage.getItem('adminSidebarOpen') !== '0'); } catch (_) { setSidebar(true); }
 
   /* ---------- Listeners ---------- */
+  $('osintBtn').addEventListener('click', () => openOsint());
+  $('osintClose').addEventListener('click', closeOsint);
+  $('osintExport').addEventListener('click', exportOsint);
+  osintModal.addEventListener('click', ev => {
+    if (ev.target === osintModal) { closeOsint(); return; }
+    const tab = ev.target.closest('[data-tab]');
+    if (tab) { osintTab = tab.dataset.tab; renderOsint(); return; }
+    const jump = ev.target.closest('[data-osint-session]');
+    if (jump) {
+      const id = jump.dataset.osintSession;
+      closeOsint();
+      activeStat = null;
+      selectedId = id;
+      render();
+    }
+  });
   $('refreshBtn').addEventListener('click', manualRefresh);
   $('deleteAll').addEventListener('click', () => {
     deleteData({ scope: 'all' },
@@ -2372,6 +2635,10 @@ function initAdmin() {
   searchEl.addEventListener('input', () => { activeStat = null; render(); });
   autoEl.addEventListener('change', connectStream);
   document.addEventListener('keydown', ev => {
+    if (!osintModal.hidden) {
+      if (ev.key === 'Escape') closeOsint();
+      return;
+    }
     if (!$('reportModal').hidden) {
       if (ev.key === 'Escape') closeReportPreview();
       return;

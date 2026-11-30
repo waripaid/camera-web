@@ -20,6 +20,7 @@ import argparse
 import base64
 import binascii
 import hmac
+import ipaddress
 import io
 import json
 import os
@@ -35,7 +36,7 @@ from datetime import datetime, timezone
 import psycopg
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 # ---------------------------------------------------------------------------
@@ -157,6 +158,11 @@ LAST_NOMINATIM = 0.0
 LIVE_FRAMES: dict[str, bytes] = {}
 LIVE_SUBSCRIBERS: dict[str, set] = {}
 LIVE_LOCK = threading.Lock()
+
+# Enrichissement OSINT des adresses IP (cache journalier, sans clé d'API).
+OSINT_IP_CACHE: dict[str, tuple[float, dict]] = {}
+OSINT_CACHE_LOCK = threading.Lock()
+OSINT_TTL = 86400
 
 POI_PHRASES = {
     "pharmacy": "Pharmacie",
@@ -708,6 +714,59 @@ def enrich_geo_async(session_id: str, lat: float, lon: float, ip: str) -> None:
     threading.Thread(target=worker, daemon=True).start()
 
 
+def osint_lookup_ip(ip: str) -> dict:
+    """Enrichit une IP via ip-api.com (API publique, sans clé) avec cache 24 h."""
+    ip = ip.strip()
+    try:
+        ipaddress.ip_address(ip)
+    except ValueError:
+        return {"ok": False, "error": "Adresse IP invalide"}
+
+    now = time.time()
+    with OSINT_CACHE_LOCK:
+        hit = OSINT_IP_CACHE.get(ip)
+        if hit and now - hit[0] < OSINT_TTL:
+            cached = dict(hit[1])
+            cached["cached"] = True
+            return cached
+
+    url = ("https://ip-api.com/json/" + quote(ip) +
+           "?fields=status,message,country,countryCode,regionName,city,zip,"
+           "lat,lon,timezone,isp,org,as,mobile,hosting,query")
+    try:
+        req = Request(url, headers={"User-Agent": "LabPortal-OSINT/1.0"})
+        with urlopen(req, timeout=6) as resp:
+            payload = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception as exc:
+        return {"ok": False, "error": "Service indisponible",
+                "detail": type(exc).__name__}
+
+    if payload.get("status") != "success":
+        return {"ok": False, "error": payload.get("message", "introuvable")}
+
+    result = {
+        "ok": True,
+        "ip": ip,
+        "country": payload.get("country"),
+        "countryCode": payload.get("countryCode"),
+        "region": payload.get("regionName"),
+        "city": payload.get("city"),
+        "zip": payload.get("zip"),
+        "lat": payload.get("lat"),
+        "lon": payload.get("lon"),
+        "timezone": payload.get("timezone"),
+        "isp": payload.get("isp"),
+        "org": payload.get("org"),
+        "as": payload.get("as"),
+        "mobile": bool(payload.get("mobile")),
+        "hosting": bool(payload.get("hosting")),
+        "cached": False,
+    }
+    with OSINT_CACHE_LOCK:
+        OSINT_IP_CACHE[ip] = (now, result)
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Handler HTTP
 # ---------------------------------------------------------------------------
@@ -1206,6 +1265,13 @@ class Handler(BaseHTTPRequestHandler):
             if not self._admin_authorized():
                 return self._reply(403, b'{"error":"login required"}', "application/json")
             body = json.dumps(read_events(), ensure_ascii=False).encode("utf-8")
+            return self._reply(200, body, "application/json; charset=utf-8")
+
+        if path == "/api/admin/osint/ip":
+            if not self._admin_authorized():
+                return self._reply(403, b'{"error":"login required"}', "application/json")
+            ip = parse_qs(urlparse(self.path).query).get("ip", [""])[0].strip()
+            body = json.dumps(osint_lookup_ip(ip), ensure_ascii=False).encode("utf-8")
             return self._reply(200, body, "application/json; charset=utf-8")
 
         if path == "/api/stream":
