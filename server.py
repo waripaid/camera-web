@@ -33,9 +33,12 @@ import time
 import zipfile
 from datetime import datetime, timezone
 
+import phonenumbers
+import phonenumbers.carrier
 import psycopg
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from PIL import Image, ExifTags
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
@@ -159,10 +162,32 @@ LIVE_FRAMES: dict[str, bytes] = {}
 LIVE_SUBSCRIBERS: dict[str, set] = {}
 LIVE_LOCK = threading.Lock()
 
-# Enrichissement OSINT des adresses IP (cache journalier, sans clé d'API).
+# Enrichissement OSINT (cache journalier, sans clé d'API).
 OSINT_IP_CACHE: dict[str, tuple[float, dict]] = {}
+OSINT_QUERY_CACHE: dict[str, tuple[float, dict]] = {}
 OSINT_CACHE_LOCK = threading.Lock()
 OSINT_TTL = 86400
+OSINT_STORE_LOCK = threading.Lock()
+OSINT_STORE_FILE = ROOT / "osint_store.json"
+
+MAIL_PROVIDERS = {
+    "gmail.com": "Google / Gmail", "googlemail.com": "Google / Gmail",
+    "outlook.com": "Microsoft / Outlook", "hotmail.com": "Microsoft / Hotmail",
+    "hotmail.fr": "Microsoft / Hotmail", "live.com": "Microsoft / Live",
+    "live.fr": "Microsoft / Live", "msn.com": "Microsoft / MSN",
+    "yahoo.com": "Yahoo", "yahoo.fr": "Yahoo", "yahoo.co.uk": "Yahoo",
+    "icloud.com": "Apple / iCloud", "me.com": "Apple / MobileMe",
+    "aol.com": "AOL", "protonmail.com": "Proton Mail", "proton.me": "Proton Mail",
+    "gmx.com": "GMX", "gmx.fr": "GMX", "orange.fr": "Orange",
+    "wanadoo.fr": "Orange / Wanadoo", "free.fr": "Free", "laposte.net": "La Poste",
+    "yandex.com": "Yandex", "yandex.ru": "Yandex", "mail.ru": "Mail.ru",
+    "zoho.com": "Zoho Mail", "tutanota.com": "Tuta Mail", "hush.com": "Hushmail",
+}
+DISPOSABLE_MAIL_DOMAINS = {
+    "mailinator.com", "10minutemail.com", "guerrillamail.com", "yopmail.com",
+    "trashmail.com", "throwawaymail.com", "dispostable.com", "getairmail.com",
+    "tempmail.com", "tempmail.net", "sharklasers.com", "spam4.me",
+}
 
 POI_PHRASES = {
     "pharmacy": "Pharmacie",
@@ -256,6 +281,35 @@ CREATE INDEX IF NOT EXISTS idx_events_event ON events (event);
 CREATE TABLE IF NOT EXISTS captures (
     name TEXT PRIMARY KEY,
     data BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Dossiers d'enquête OSINT (données textuelles en JSONB, preuves binaires en BYTEA).
+CREATE TABLE IF NOT EXISTS osint_cases (
+    id BIGSERIAL PRIMARY KEY,
+    data JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS osint_case_items (
+    id BIGSERIAL PRIMARY KEY,
+    case_id BIGINT NOT NULL REFERENCES osint_cases(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    data JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_osint_items_case ON osint_case_items (case_id);
+CREATE TABLE IF NOT EXISTS osint_case_media (
+    id BIGSERIAL PRIMARY KEY,
+    case_id BIGINT NOT NULL REFERENCES osint_cases(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    data BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_osint_media_case ON osint_case_media (case_id);
+CREATE TABLE IF NOT EXISTS osint_history (
+    id BIGSERIAL PRIMARY KEY,
+    data JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 """
@@ -714,12 +768,12 @@ def enrich_geo_async(session_id: str, lat: float, lon: float, ip: str) -> None:
     threading.Thread(target=worker, daemon=True).start()
 
 
-def _osint_fetch(url: str) -> dict:
+def _osint_fetch(url: str, timeout: int = 6):
     req = Request(url, headers={
         "User-Agent": "LabPortal-OSINT/1.0",
         "Accept": "application/json",
     })
-    with urlopen(req, timeout=6) as resp:
+    with urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8", "replace"))
 
 
@@ -806,6 +860,725 @@ def osint_lookup_ip(ip: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# OSINT technique : domaine, e-mail, téléphone, EXIF, dossiers d'enquête
+# ---------------------------------------------------------------------------
+
+DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$", re.I
+)
+EMAIL_RE = re.compile(
+    r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$"
+)
+GPS_TAG_NAMES = {v: k for k, v in ExifTags.GPSTAGS.items()}
+EXIF_INTEREST = {
+    "Make", "Model", "Software", "DateTime", "DateTimeOriginal",
+    "DateTimeDigitized", "Orientation", "ExposureTime", "FNumber",
+    "ISOSpeedRatings", "FocalLength", "LensModel", "Artist", "Copyright",
+    "ImageDescription",
+}
+PHONE_TYPES = {
+    phonenumbers.PhoneNumberType.FIXED_LINE: "Ligne fixe",
+    phonenumbers.PhoneNumberType.MOBILE: "Mobile",
+    phonenumbers.PhoneNumberType.FIXED_LINE_OR_MOBILE: "Fixe ou mobile",
+    phonenumbers.PhoneNumberType.TOLL_FREE: "Numéro gratuit",
+    phonenumbers.PhoneNumberType.PREMIUM_RATE: "Numéro surtaxé",
+    phonenumbers.PhoneNumberType.SHARED_COST: "Coût partagé",
+    phonenumbers.PhoneNumberType.VOIP: "VoIP",
+    phonenumbers.PhoneNumberType.PERSONAL_NUMBER: "Numéro personnel",
+    phonenumbers.PhoneNumberType.PAGER: "Pager",
+    phonenumbers.PhoneNumberType.UAN: "UAN",
+    phonenumbers.PhoneNumberType.VOICEMAIL: "Messagerie vocale",
+}
+ITEM_KINDS = {"note", "link", "entity", "timeline", "search", "finding"}
+
+
+def osint_cached(key: str, producer):
+    """Met en cache uniquement les résultats réussis, 24 h."""
+    now = time.time()
+    with OSINT_CACHE_LOCK:
+        hit = OSINT_QUERY_CACHE.get(key)
+        if hit and now - hit[0] < OSINT_TTL:
+            out = dict(hit[1])
+            out["cached"] = True
+            return out
+    result = producer()
+    if result.get("ok"):
+        result["cached"] = False
+        with OSINT_CACHE_LOCK:
+            OSINT_QUERY_CACHE[key] = (now, result)
+    return result
+
+
+def _rdap_summary(payload: dict) -> dict:
+    registrar = None
+    for entity in payload.get("entities") or []:
+        if "registrar" not in (entity.get("roles") or []):
+            continue
+        vcard = entity.get("vcardArray")
+        if isinstance(vcard, list) and len(vcard) > 1:
+            for item in vcard[1]:
+                if isinstance(item, list) and item[0] == "fn":
+                    registrar = item[-1]
+                    break
+        if registrar:
+            break
+    dates = {}
+    for event in payload.get("events") or []:
+        action = event.get("eventAction")
+        if action in ("registration", "expiration", "last changed"):
+            dates[action] = event.get("eventDate")
+    nameservers = sorted({
+        str(ns.get("ldhName", "")).lower().rstrip(".")
+        for ns in (payload.get("nameservers") or []) if ns.get("ldhName")
+    })
+    return {
+        "registrar": registrar,
+        "registered": dates.get("registration"),
+        "updated": dates.get("last changed"),
+        "expires": dates.get("expiration"),
+        "nameservers": nameservers,
+        "status": [str(s) for s in (payload.get("status") or [])],
+    }
+
+
+def _dns_records(domain: str, rtype: str, timeout: int = 6) -> list[str]:
+    url = "https://dns.google/resolve?" + urlencode({"name": domain, "type": rtype})
+    payload = _osint_fetch(url, timeout=timeout)
+    out = []
+    for answer in payload.get("Answer") or []:
+        value = str(answer.get("data", "")).rstrip(".")
+        if rtype == "MX":
+            parts = value.split(None, 1)
+            if len(parts) != 2 or not parts[1].strip():
+                continue  # MX nul (ex. "0 ") : pas de serveur de messagerie.
+            value = parts[0] + " " + parts[1].strip()
+        if value and value not in out:
+            out.append(value)
+    return out[:20]
+
+
+COMMON_SUBDOMAIN_LABELS = (
+    "www", "mail", "api", "dev", "app", "m", "ftp", "cdn",
+)
+
+
+def _common_subdomains(domain: str) -> list[str]:
+    """Repli léger : sonde quelques noms courants via DNS public."""
+    found = []
+    for label in COMMON_SUBDOMAIN_LABELS:
+        name = label + "." + domain
+        try:
+            if _dns_records(name, "A", timeout=4):
+                found.append(name)
+        except Exception:
+            pass
+    return found
+
+
+def _crt_subdomains(domain: str) -> list[str]:
+    payload = _osint_fetch("https://crt.sh/?q=" + quote("%." + domain) + "&output=json",
+                           timeout=25)
+    names = set()
+    for row in payload if isinstance(payload, list) else []:
+        for value in str(row.get("name_value", "")).splitlines():
+            name = value.strip().lower().lstrip("*.").rstrip(".")
+            if name == domain or name.endswith("." + domain):
+                names.add(name)
+    return sorted(names)[:150]
+
+
+def osint_lookup_domain(raw: str) -> dict:
+    """RDAP + DNS via DoH + transparence des certificats, sans requête vers le site."""
+    domain = str(raw or "").strip().lower().rstrip(".")
+    if not DOMAIN_RE.fullmatch(domain):
+        return {"ok": False, "error": "Nom de domaine invalide"}
+
+    def producer() -> dict:
+        errors, sources = [], []
+        rdap = {}
+        try:
+            payload = _osint_fetch("https://rdap.org/domain/" + quote(domain), timeout=8)
+            if payload.get("errorCode"):
+                raise ValueError(str(payload.get("title", "RDAP indisponible")))
+            rdap = _rdap_summary(payload)
+            sources.append("rdap.org")
+        except Exception as exc:
+            errors.append("RDAP : " + type(exc).__name__)
+        dns = {}
+        for rtype in ("A", "AAAA", "MX", "NS", "TXT"):
+            try:
+                dns[rtype] = _dns_records(domain, rtype)
+            except Exception as exc:
+                dns[rtype] = []
+                errors.append("DNS " + rtype + " : " + type(exc).__name__)
+        if any(dns.values()):
+            sources.append("dns.google")
+        subdomains = []
+        try:
+            subdomains = _crt_subdomains(domain)
+            if subdomains:
+                sources.append("crt.sh")
+        except Exception as exc:
+            errors.append("crt.sh : " + type(exc).__name__)
+        if not subdomains:
+            subdomains = _common_subdomains(domain)
+        return {
+            "ok": bool(sources), "domain": domain, "rdap": rdap, "dns": dns,
+            "subdomains": subdomains, "sources": sources, "errors": errors,
+            "note": "Aucune connexion directe au site analysé n'est effectuée.",
+        }
+
+    return osint_cached("domain:" + domain, producer)
+
+
+def osint_lookup_email(raw: str) -> dict:
+    """Validation syntaxique, fournisseur, MX et jetable. Pas de test SMTP."""
+    email = str(raw or "").strip().lower()
+    if len(email) > 254 or not EMAIL_RE.fullmatch(email):
+        return {"ok": False, "error": "Adresse e-mail invalide"}
+    domain = email.rsplit("@", 1)[1]
+    root = ".".join(domain.split(".")[-2:])
+    provider = MAIL_PROVIDERS.get(domain) or MAIL_PROVIDERS.get(root)
+    disposable = domain in DISPOSABLE_MAIL_DOMAINS
+
+    def producer() -> dict:
+        errors = []
+        try:
+            mx = _dns_records(domain, "MX")
+        except Exception as exc:
+            mx, errors = [], ["MX : " + type(exc).__name__]
+        try:
+            host = _dns_records(domain, "A")
+        except Exception as exc:
+            host, errors = [], errors + ["A : " + type(exc).__name__]
+        try:
+            ns = _dns_records(domain, "NS")
+        except Exception as exc:
+            ns, errors = [], errors + ["NS : " + type(exc).__name__]
+        return {
+            "ok": True, "email": email, "domain": domain,
+            "provider": provider or "fournisseur non répertorié",
+            "disposable": disposable, "mx": mx, "hostAnswers": host,
+            "dnsConfigured": bool(mx or host or ns),
+            "errors": errors,
+            "note": "Vérification technique uniquement : aucune connexion SMTP, "
+                    "aucune recherche de comptes ni de fuite de données.",
+        }
+
+    return osint_cached("email:" + email, producer)
+
+
+def osint_lookup_phone(raw: str) -> dict:
+    """Validation et formatage international via libphonenumber (données locales)."""
+    text = str(raw or "").strip()
+    if not text or len(text) > 40:
+        return {"ok": False, "error": "Numéro invalide"}
+    try:
+        number = phonenumbers.parse(text, None)
+    except phonenumbers.NumberParseException as exc:
+        return {"ok": False, "error": "Numéro invalide : " + str(exc.error_type)}
+    possible = phonenumbers.is_possible_number(number)
+    valid = phonenumbers.is_valid_number(number)
+    region = phonenumbers.region_code_for_number(number) or None
+    kind = PHONE_TYPES.get(phonenumbers.number_type(number), "Type inconnu")
+    carrier = None
+    if valid:
+        try:
+            found = phonenumbers.carrier.name_for_valid_number(number, "en")
+            if found and found.lower() != "unknown":
+                carrier = found
+        except Exception:
+            pass
+    return {
+        "ok": True, "input": text,
+        "e164": phonenumbers.format_number(number, phonenumbers.PhoneNumberFormat.E164),
+        "international": phonenumbers.format_number(
+            number, phonenumbers.PhoneNumberFormat.INTERNATIONAL),
+        "national": phonenumbers.format_number(
+            number, phonenumbers.PhoneNumberFormat.NATIONAL),
+        "countryCode": number.country_code, "region": region,
+        "possible": possible, "valid": valid, "type": kind, "carrier": carrier,
+        "source": "libphonenumber",
+        "note": "Aucune recherche de profils ni de signalements n'est effectuée.",
+    }
+
+
+def _json_safe(value):
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")[:200]
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value][:20]
+    return str(value)[:300]
+
+
+def _exif_gps(tags: dict) -> dict:
+    gps = {GPS_TAG_NAMES.get(k, k): v for k, v in tags.items()}
+    try:
+        def dms(ref, values):
+            result = (float(values[0]) + float(values[1]) / 60
+                      + float(values[2]) / 3600)
+            return -result if str(ref).upper() in ("S", "W") else result
+        return {
+            "lat": round(dms(gps.get(1, "N"), gps[2]), 6),
+            "lon": round(dms(gps.get(3, "E"), gps[4]), 6),
+            "altitude": _json_safe(gps.get(6)),
+        }
+    except Exception as exc:
+        return {"error": "GPS illisible : " + type(exc).__name__}
+
+
+def osint_capture_names(prefix: str = "") -> list[str]:
+    prefix = safe_session_id(str(prefix or ""))
+    if USE_DB:
+        try:
+            with db_connect() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT name FROM captures WHERE starts_with(name, %s) ORDER BY name",
+                        (prefix,)
+                    )
+                    return [row[0] for row in cur.fetchall()]
+        except Exception as exc:
+            print(f"[db] impossible de lister les noms de photos : {exc}", file=sys.stderr)
+            return []
+    return [p.name for p in sorted(CAPTURE_DIR.glob(prefix + "*.jpg"))]
+
+
+def osint_capture_bytes(name: str) -> bytes | None:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+\.jpg", name):
+        return None
+    if USE_DB:
+        return db_get_capture(name)
+    target = (CAPTURE_DIR / name).resolve()
+    if CAPTURE_DIR not in target.parents or not target.is_file():
+        return None
+    return target.read_bytes()
+
+
+def osint_exif(names: list[str]) -> dict:
+    results = []
+    for name in names[:100]:
+        raw = osint_capture_bytes(name)
+        if raw is None:
+            results.append({"file": name, "error": "photo introuvable"})
+            continue
+        try:
+            with Image.open(io.BytesIO(raw)) as image:
+                info = {
+                    "file": name, "format": image.format,
+                    "width": image.width, "height": image.height,
+                }
+                for tag_id, value in image.getexif().items():
+                    tag = ExifTags.TAGS.get(tag_id, tag_id)
+                    if tag == "GPSInfo" and isinstance(value, dict):
+                        info["gps"] = _exif_gps(value)
+                    elif tag in EXIF_INTEREST:
+                        info[tag] = _json_safe(value)
+                results.append(info)
+        except Exception as exc:
+            results.append({"file": name, "error": "lecture impossible : "
+                            + type(exc).__name__})
+    return {"ok": True, "count": len(results), "images": results}
+
+
+def _iso_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _store_load() -> dict:
+    try:
+        data = json.loads(OSINT_STORE_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            for key in ("cases", "items", "media", "history"):
+                data.setdefault(key, [])
+            return data
+    except Exception:
+        pass
+    return {"cases": [], "items": [], "media": [], "history": []}
+
+
+def _store_save(data: dict) -> None:
+    OSINT_STORE_FILE.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+def _case_dict(row) -> dict:
+    created = _json_safe(row.get("created_at")) or _iso_now()
+    updated = _json_safe(row.get("updated_at")) or created
+    data = row.get("data") or {}
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except Exception:
+            data = {}
+    return {
+        "id": int(row["id"]), "title": str(data.get("title", "Dossier sans titre")),
+        "description": str(data.get("description", "")),
+        "status": str(data.get("status", "open")),
+        "createdAt": created, "updatedAt": updated,
+    }
+
+
+def osint_store_action(action: str, payload: dict | None = None) -> dict:
+    """CRUD des dossiers, preuves et historique (Postgres ou fichier local)."""
+    payload = payload or {}
+    case_id = payload.get("caseId", payload.get("id", 0))
+    try:
+        case_id = int(case_id)
+    except (TypeError, ValueError):
+        case_id = 0
+
+    if USE_DB:
+        try:
+            with db_connect() as conn:
+                with conn.cursor() as cur:
+                    if action == "case_create":
+                        data = {
+                            "title": str(payload.get("title", "")).strip()[:120]
+                                     or "Dossier sans titre",
+                            "description": str(payload.get("description", "")).strip()[:4000],
+                            "status": str(payload.get("status", "open")).strip()[:30],
+                        }
+                        cur.execute(
+                            "INSERT INTO osint_cases (data) VALUES (%s::jsonb) "
+                            "RETURNING id, created_at, updated_at",
+                            (json.dumps(data, ensure_ascii=False),)
+                        )
+                        row = dict(zip(("id", "created_at", "updated_at"), cur.fetchone()))
+                        return {"ok": True, "case": _case_dict({**row, "data": data})}
+
+                    if action == "case_list":
+                        cur.execute(
+                            "SELECT c.id, c.data, c.created_at, c.updated_at, "
+                            "(SELECT COUNT(*) FROM osint_case_items i WHERE i.case_id=c.id), "
+                            "(SELECT COUNT(*) FROM osint_case_media m WHERE m.case_id=c.id) "
+                            "FROM osint_cases c ORDER BY c.updated_at DESC"
+                        )
+                        cases = []
+                        for row in cur.fetchall():
+                            item = _case_dict(dict(zip(
+                                ("id", "data", "created_at", "updated_at"), row[:4])))
+                            item["itemCount"] = int(row[4])
+                            item["mediaCount"] = int(row[5])
+                            cases.append(item)
+                        return {"ok": True, "cases": cases}
+
+                    if action == "case_get":
+                        cur.execute("SELECT id, data, created_at, updated_at "
+                                    "FROM osint_cases WHERE id = %s", (case_id,))
+                        row = cur.fetchone()
+                        if not row:
+                            return {"ok": False, "error": "Dossier introuvable"}
+                        case = _case_dict(dict(zip(
+                            ("id", "data", "created_at", "updated_at"), row)))
+                        cur.execute("SELECT id, kind, data, created_at "
+                                    "FROM osint_case_items WHERE case_id=%s ORDER BY id",
+                                    (case_id,))
+                        items = []
+                        for iid, kind, data, created in cur.fetchall():
+                            record = data if isinstance(data, dict) else {}
+                            items.append({
+                                "id": int(iid), "kind": str(kind),
+                                **record, "createdAt": _json_safe(created),
+                            })
+                        cur.execute("SELECT id, name, content_type, octet_length(data), "
+                                    "created_at FROM osint_case_media WHERE case_id=%s "
+                                    "ORDER BY id", (case_id,))
+                        media = [{
+                            "id": int(mid), "name": str(name),
+                            "contentType": str(ctype), "size": int(size),
+                            "createdAt": _json_safe(created),
+                        } for mid, name, ctype, size, created in cur.fetchall()]
+                        return {"ok": True, "case": case, "items": items, "media": media}
+
+                    if action == "case_update":
+                        patch = {}
+                        for key in ("title", "description", "status"):
+                            if key in payload:
+                                patch[key] = str(payload[key]).strip()[:4000]
+                        if not patch or not case_id:
+                            return {"ok": False, "error": "Mise à jour vide"}
+                        cur.execute(
+                            "UPDATE osint_cases SET data = data || %s::jsonb, "
+                            "updated_at = now() WHERE id = %s RETURNING id",
+                            (json.dumps(patch, ensure_ascii=False), case_id)
+                        )
+                        if not cur.fetchone():
+                            return {"ok": False, "error": "Dossier introuvable"}
+                        return {"ok": True}
+
+                    if action == "case_delete":
+                        cur.execute("DELETE FROM osint_cases WHERE id = %s", (case_id,))
+                        return {"ok": cur.rowcount > 0}
+
+                    if action == "item_add":
+                        kind = str(payload.get("kind", ""))
+                        content = str(payload.get("content", "")).strip()[:4000]
+                        if kind not in ITEM_KINDS or not content or not case_id:
+                            return {"ok": False, "error": "Preuve invalide"}
+                        record = {
+                            "content": content,
+                            "at": str(payload.get("at", ""))[:60] or _iso_now(),
+                            "source": str(payload.get("source", ""))[:200],
+                            "meta": payload.get("meta") if isinstance(
+                                payload.get("meta"), dict) else {},
+                        }
+                        cur.execute(
+                            "INSERT INTO osint_case_items (case_id, kind, data) "
+                            "VALUES (%s, %s, %s::jsonb) RETURNING id, created_at",
+                            (case_id, kind, json.dumps(record, ensure_ascii=False))
+                        )
+                        iid, created = cur.fetchone()
+                        cur.execute("UPDATE osint_cases SET updated_at=now() WHERE id=%s",
+                                    (case_id,))
+                        return {"ok": True, "item": {"id": int(iid), "kind": kind,
+                                                     **record,
+                                                     "createdAt": _json_safe(created)}}
+
+                    if action == "item_delete":
+                        iid = int(payload.get("itemId", 0) or 0)
+                        cur.execute("DELETE FROM osint_case_items "
+                                    "WHERE id=%s AND case_id=%s", (iid, case_id))
+                        return {"ok": cur.rowcount > 0}
+
+                    if action == "media_add":
+                        name = re.sub(r"[^A-Za-z0-9._-]", "_",
+                                      str(payload.get("name", "preuve")))[:120]
+                        ctype = str(payload.get("contentType", "image/jpeg"))[:80]
+                        if ctype not in ("image/jpeg", "image/png", "image/webp",
+                                         "application/pdf", "text/plain"):
+                            return {"ok": False, "error": "Type de fichier refusé"}
+                        try:
+                            raw = base64.b64decode(str(payload.get("data", "")),
+                                                   validate=True)
+                        except (ValueError, binascii.Error):
+                            return {"ok": False, "error": "Données invalides"}
+                        if not raw or len(raw) > 4_000_000 or not case_id:
+                            return {"ok": False, "error": "Fichier trop volumineux"}
+                        cur.execute(
+                            "INSERT INTO osint_case_media (case_id, name, content_type, data) "
+                            "VALUES (%s, %s, %s, %s) RETURNING id, created_at",
+                            (case_id, name, ctype, raw)
+                        )
+                        mid, created = cur.fetchone()
+                        cur.execute("UPDATE osint_cases SET updated_at=now() WHERE id=%s",
+                                    (case_id,))
+                        return {"ok": True, "media": {"id": int(mid), "name": name,
+                                                      "contentType": ctype,
+                                                      "size": len(raw),
+                                                      "createdAt": _json_safe(created)}}
+
+                    if action == "media_delete":
+                        mid = int(payload.get("mediaId", 0) or 0)
+                        cur.execute("DELETE FROM osint_case_media "
+                                    "WHERE id=%s AND case_id=%s", (mid, case_id))
+                        return {"ok": cur.rowcount > 0}
+
+                    if action == "history_add":
+                        record = {
+                            "kind": str(payload.get("kind", "search"))[:40],
+                            "query": str(payload.get("query", "")).strip()[:300],
+                            "summary": str(payload.get("summary", "")).strip()[:600],
+                            "at": _iso_now(),
+                        }
+                        if not record["query"]:
+                            return {"ok": False, "error": "Recherche vide"}
+                        cur.execute("INSERT INTO osint_history (data) VALUES (%s::jsonb) "
+                                    "RETURNING id", (json.dumps(record),))
+                        hid = int(cur.fetchone()[0])
+                        cur.execute("DELETE FROM osint_history WHERE id NOT IN "
+                                    "(SELECT id FROM osint_history ORDER BY id DESC LIMIT 200)")
+                        return {"ok": True, "id": hid}
+
+                    if action == "history_list":
+                        cur.execute("SELECT id, data, created_at FROM osint_history "
+                                    "ORDER BY id DESC LIMIT 200")
+                        return {"ok": True, "history": [{
+                            "id": int(hid), **(data if isinstance(data, dict) else {}),
+                            "createdAt": _json_safe(created),
+                        } for hid, data, created in cur.fetchall()]}
+
+                    if action == "history_clear":
+                        cur.execute("DELETE FROM osint_history")
+                        return {"ok": True}
+        except Exception as exc:
+            print(f"[db] action OSINT {action} impossible : {exc}", file=sys.stderr)
+            return {"ok": False, "error": "Stockage indisponible"}
+
+    # --- Mode fichier (développement local, sans Postgres) ---
+    with OSINT_STORE_LOCK:
+        store = _store_load()
+        if action == "case_create":
+            record = _case_dict({
+                "id": max([c["id"] for c in store["cases"]] or [0]) + 1,
+                "data": {
+                    "title": str(payload.get("title", "")).strip()[:120]
+                             or "Dossier sans titre",
+                    "description": str(payload.get("description", "")).strip()[:4000],
+                    "status": str(payload.get("status", "open")).strip()[:30],
+                },
+                "created_at": _iso_now(), "updated_at": _iso_now(),
+            })
+            store["cases"].append(record)
+            _store_save(store)
+            return {"ok": True, "case": record}
+
+        if action == "case_list":
+            cases = sorted(store["cases"], key=lambda c: c["updatedAt"], reverse=True)
+            result = []
+            for case in cases:
+                item = dict(case)
+                item["itemCount"] = sum(1 for i in store["items"]
+                                         if i["caseId"] == case["id"])
+                item["mediaCount"] = sum(1 for m in store["media"]
+                                          if m["caseId"] == case["id"])
+                result.append(item)
+            return {"ok": True, "cases": result}
+
+        if action == "case_get":
+            case = next((c for c in store["cases"] if c["id"] == case_id), None)
+            if not case:
+                return {"ok": False, "error": "Dossier introuvable"}
+            items = [{k: v for k, v in item.items() if k != "data_b64"}
+                     for item in store["items"] if item["caseId"] == case_id]
+            media = [{k: v for k, v in item.items() if k != "data_b64"}
+                     for item in store["media"] if item["caseId"] == case_id]
+            return {"ok": True, "case": case, "items": items, "media": media}
+
+        if action == "case_update":
+            case = next((c for c in store["cases"] if c["id"] == case_id), None)
+            if not case:
+                return {"ok": False, "error": "Dossier introuvable"}
+            for key in ("title", "description", "status"):
+                if key in payload:
+                    case[key] = str(payload[key]).strip()[:4000]
+            case["updatedAt"] = _iso_now()
+            _store_save(store)
+            return {"ok": True}
+
+        if action == "case_delete":
+            before = len(store["cases"])
+            store["cases"] = [c for c in store["cases"] if c["id"] != case_id]
+            store["items"] = [i for i in store["items"] if i["caseId"] != case_id]
+            store["media"] = [m for m in store["media"] if m["caseId"] != case_id]
+            _store_save(store)
+            return {"ok": len(store["cases"]) < before}
+
+        if action == "item_add":
+            kind = str(payload.get("kind", ""))
+            content = str(payload.get("content", "")).strip()[:4000]
+            if kind not in ITEM_KINDS or not content or not case_id:
+                return {"ok": False, "error": "Preuve invalide"}
+            record = {
+                "id": max([i["id"] for i in store["items"]] or [0]) + 1,
+                "caseId": case_id, "kind": kind, "content": content,
+                "at": str(payload.get("at", ""))[:60] or _iso_now(),
+                "source": str(payload.get("source", ""))[:200],
+                "meta": payload.get("meta") if isinstance(payload.get("meta"), dict) else {},
+                "createdAt": _iso_now(),
+            }
+            store["items"].append(record)
+            for case in store["cases"]:
+                if case["id"] == case_id:
+                    case["updatedAt"] = _iso_now()
+            _store_save(store)
+            return {"ok": True, "item": record}
+
+        if action == "item_delete":
+            iid = int(payload.get("itemId", 0) or 0)
+            before = len(store["items"])
+            store["items"] = [i for i in store["items"]
+                              if not (i["id"] == iid and i["caseId"] == case_id)]
+            _store_save(store)
+            return {"ok": len(store["items"]) < before}
+
+        if action == "media_add":
+            name = re.sub(r"[^A-Za-z0-9._-]", "_",
+                          str(payload.get("name", "preuve")))[:120]
+            ctype = str(payload.get("contentType", "image/jpeg"))[:80]
+            if ctype not in ("image/jpeg", "image/png", "image/webp",
+                             "application/pdf", "text/plain"):
+                return {"ok": False, "error": "Type de fichier refusé"}
+            try:
+                raw = base64.b64decode(str(payload.get("data", "")), validate=True)
+            except (ValueError, binascii.Error):
+                return {"ok": False, "error": "Données invalides"}
+            if not raw or len(raw) > 4_000_000 or not case_id:
+                return {"ok": False, "error": "Fichier trop volumineux"}
+            record = {
+                "id": max([m["id"] for m in store["media"]] or [0]) + 1,
+                "caseId": case_id, "name": name, "contentType": ctype,
+                "size": len(raw), "createdAt": _iso_now(),
+                "data_b64": base64.b64encode(raw).decode("ascii"),
+            }
+            store["media"].append(record)
+            for case in store["cases"]:
+                if case["id"] == case_id:
+                    case["updatedAt"] = _iso_now()
+            _store_save(store)
+            return {"ok": True, "media": {k: v for k, v in record.items()
+                                          if k != "data_b64"}}
+
+        if action == "media_delete":
+            mid = int(payload.get("mediaId", 0) or 0)
+            before = len(store["media"])
+            store["media"] = [m for m in store["media"]
+                              if not (m["id"] == mid and m["caseId"] == case_id)]
+            _store_save(store)
+            return {"ok": len(store["media"]) < before}
+
+        if action == "history_add":
+            record = {
+                "id": max([h["id"] for h in store["history"]] or [0]) + 1,
+                "kind": str(payload.get("kind", "search"))[:40],
+                "query": str(payload.get("query", "")).strip()[:300],
+                "summary": str(payload.get("summary", "")).strip()[:600],
+                "at": _iso_now(), "createdAt": _iso_now(),
+            }
+            if not record["query"]:
+                return {"ok": False, "error": "Recherche vide"}
+            store["history"].append(record)
+            store["history"] = store["history"][-200:]
+            _store_save(store)
+            return {"ok": True, "id": record["id"]}
+
+        if action == "history_list":
+            return {"ok": True, "history": list(reversed(store["history"][-200:]))}
+
+        if action == "history_clear":
+            store["history"] = []
+            _store_save(store)
+            return {"ok": True}
+    return {"ok": False, "error": "Action inconnue"}
+
+
+def osint_media_bytes(media_id: int) -> tuple[bytes, str] | None:
+    if USE_DB:
+        try:
+            with db_connect() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT data, content_type FROM osint_case_media WHERE id=%s",
+                                (media_id,))
+                    row = cur.fetchone()
+                    return (bytes(row[0]), str(row[1])) if row else None
+        except Exception as exc:
+            print(f"[db] lecture preuve impossible : {exc}", file=sys.stderr)
+            return None
+    with OSINT_STORE_LOCK:
+        for item in _store_load()["media"]:
+            if item.get("id") == media_id:
+                try:
+                    return (base64.b64decode(item["data_b64"], validate=True),
+                            str(item.get("contentType", "application/octet-stream")))
+                except Exception:
+                    return None
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Handler HTTP
 # ---------------------------------------------------------------------------
 
@@ -858,6 +1631,10 @@ class Handler(BaseHTTPRequestHandler):
         if length <= 0 or length > 20_000_000:
             raise ValueError("invalid length")
         return self.rfile.read(length)
+
+    def _json_reply(self, obj, status: int = 200):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        return self._reply(status, body, "application/json; charset=utf-8")
 
     # ---- Auth ----
 
@@ -1027,6 +1804,35 @@ class Handler(BaseHTTPRequestHandler):
                 json.dumps({"ok": True, "label": label}, ensure_ascii=False).encode("utf-8"),
                 "application/json"
             )
+
+        # ---- OSINT technique et dossiers d'enquête ----
+        if path in ("/api/admin/osint/domain", "/api/admin/osint/email",
+                    "/api/admin/osint/phone", "/api/admin/osint/exif",
+                    "/api/admin/osint/store"):
+            if not self._admin_authorized():
+                return self._reply(403, b'{"error":"login required"}', "application/json")
+            try:
+                payload = self._json_body()
+            except Exception:
+                return self._reply(400, b'{"ok":false}', "application/json")
+            if path.endswith("/domain"):
+                return self._json_reply(osint_lookup_domain(payload.get("domain", "")))
+            if path.endswith("/email"):
+                return self._json_reply(osint_lookup_email(payload.get("email", "")))
+            if path.endswith("/phone"):
+                return self._json_reply(osint_lookup_phone(payload.get("phone", "")))
+            if path.endswith("/exif"):
+                names = payload.get("files")
+                if not isinstance(names, list):
+                    sid = str(payload.get("sessionId", ""))[:128]
+                    names = osint_capture_names(sid if sid else "")
+                names = [str(n) for n in names[:100]]
+                return self._json_reply(osint_exif(names))
+            action = str(payload.get("action", ""))
+            if not action:
+                return self._reply(400, b'{"ok":false,"error":"action manquante"}',
+                                   "application/json")
+            return self._json_reply(osint_store_action(action, payload))
 
         if path == "/api/admin/delete":
             if not self._admin_authorized():
@@ -1311,6 +2117,19 @@ class Handler(BaseHTTPRequestHandler):
             ip = parse_qs(urlparse(self.path).query).get("ip", [""])[0].strip()
             body = json.dumps(osint_lookup_ip(ip), ensure_ascii=False).encode("utf-8")
             return self._reply(200, body, "application/json; charset=utf-8")
+
+        if path == "/api/admin/osint/media":
+            if not self._admin_authorized():
+                return self._reply(403, b'{"error":"login required"}', "application/json")
+            try:
+                media_id = int(parse_qs(urlparse(self.path).query).get("id", [""])[0])
+            except (TypeError, ValueError):
+                return self._reply(404, b"not found")
+            found = osint_media_bytes(media_id)
+            if not found:
+                return self._reply(404, b"not found")
+            raw, ctype = found
+            return self._reply(200, raw, ctype)
 
         if path == "/api/stream":
             if not self._admin_authorized():

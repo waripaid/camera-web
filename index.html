@@ -404,6 +404,43 @@
     }
     .osint-row:hover { transform: none; border-color: var(--green); }
     .osint-row small { color: var(--muted); font-size: .68rem; }
+    .osint-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 9px; }
+    .osint-form input, .osint-form select, .osint-form textarea {
+      flex: 1 1 180px; min-width: 130px; color: var(--text); background: var(--panel);
+      border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+      font: inherit; font-size: .76rem;
+    }
+    .osint-form textarea { min-height: 62px; resize: vertical; flex-basis: 100%; }
+    .osint-form .btn-cmd { flex: 0 0 auto; }
+    .osint-hint { font-size: .68rem; color: var(--muted); line-height: 1.5; }
+    .osint-empty { font-size: .76rem; color: var(--muted); padding: 12px 0; }
+    .osint-badge {
+      display: inline-block; font-size: .65rem; padding: 3px 7px; margin: 2px 4px 2px 0;
+      border-radius: 6px; border: 1px solid var(--line); background: var(--panel);
+      color: var(--muted); word-break: break-all;
+    }
+    .osint-badge.hi { color: var(--green); border-color: var(--green); background: var(--green-bg); }
+    .osint-section-title {
+      font-size: .7rem; text-transform: uppercase; letter-spacing: .07em;
+      color: var(--muted); margin: 12px 0 6px;
+    }
+    .case-toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    .case-item {
+      border: 1px solid var(--line); border-radius: 9px; background: var(--panel);
+      padding: 9px 11px; margin-bottom: 7px; font-size: .75rem;
+    }
+    .case-item-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+    .case-item-meta { color: var(--muted); font-size: .65rem; margin-top: 4px; }
+    .case-media { display: flex; gap: 8px; flex-wrap: wrap; }
+    .case-media a, .case-media figure {
+      border: 1px solid var(--line); border-radius: 8px; padding: 6px;
+      background: var(--panel); font-size: .65rem; color: var(--muted);
+    }
+    .case-media img { display: block; max-width: 120px; max-height: 90px; margin-bottom: 4px; }
+    .case-graph { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+    .case-graph text { fill: var(--muted); font-size: 9px; }
+    .case-graph line { stroke: var(--green); stroke-width: 1; opacity: .55; }
+    .case-graph circle { fill: var(--panel-2); stroke: var(--green); stroke-width: 1.4; }
     .chips { display: flex; gap: 8px; flex-wrap: wrap; }
     .chip {
       font-size: .73rem; font-weight: 650; padding: 6px 11px; border-radius: 8px;
@@ -766,6 +803,7 @@
       <div class="rm-head">
         <h2>🔎 OSINT · <code id="osintTitle">—</code></h2>
         <div class="rm-actions">
+          <button type="button" class="btn-cmd" id="osintReport">📄 Rapport PDF</button>
           <button type="button" class="btn-cmd" id="osintExport">⬇ Export JSON</button>
           <button type="button" class="btn-cmd" id="osintClose">✕ Fermer</button>
         </div>
@@ -773,8 +811,13 @@
       <div class="osint-body">
         <div class="osint-tabs">
           <button type="button" class="osint-tab active" data-tab="ips">📡 Adresses IP</button>
+          <button type="button" class="osint-tab" data-tab="domains">🌐 Domaines</button>
+          <button type="button" class="osint-tab" data-tab="contacts">✉️ E-mail / Tél.</button>
+          <button type="button" class="osint-tab" data-tab="exif">🖼 EXIF</button>
           <button type="button" class="osint-tab" data-tab="links">🔗 Corrélations</button>
           <button type="button" class="osint-tab" data-tab="fingerprints">🖥 Empreintes</button>
+          <button type="button" class="osint-tab" data-tab="cases">🗂 Dossiers</button>
+          <button type="button" class="osint-tab" data-tab="history">📚 Historique</button>
         </div>
         <div class="osint-content" id="osintContent"></div>
       </div>
@@ -1399,6 +1442,13 @@ function initAdmin() {
   let osintFocus = null;
   let osintTab = 'ips';
   const ipCache = new Map();
+  const domainCache = new Map();
+  const contactCache = new Map();
+  const exifCache = new Map();
+  const osintLast = { domain: '', email: '', phone: '', exif: false };
+  let osintCases = [];
+  let osintCase = null;
+  let osintHistory = [];
 
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
@@ -2292,6 +2342,44 @@ function initAdmin() {
     return `<a href="${urls[engine]}" target="_blank" rel="noopener">${esc(label)} ↗</a>`;
   }
 
+  async function osintPost(path, payload) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 40000);
+    try {
+      const res = await fetch(path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload || {}), signal: ctrl.signal, cache: 'no-store'
+      });
+      if (res.status === 403) {
+        location.href = '/login.html?key=' + encodeURIComponent(key);
+        throw new Error('Session expirée');
+      }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return await res.json();
+    } finally { clearTimeout(timer); }
+  }
+  function osintStore(action, payload) {
+    return osintPost('/api/admin/osint/store', Object.assign({ action }, payload || {}));
+  }
+  function osintNote(kind, query, summary) {
+    osintStore('history_add', { kind, query, summary }).catch(() => {});
+  }
+  function osintFields(list) {
+    return '<div class="osint-grid">' + list.map(([label, value]) =>
+      `<div><span>${esc(label)}</span>${esc(
+        value === undefined || value === null || value === '' ? '—' : value)}</div>`
+    ).join('') + '</div>';
+  }
+  function osintBadges(values, limit = 60) {
+    const arr = Array.isArray(values) ? values.slice(0, limit) : [];
+    return arr.length
+      ? arr.map(v => `<span class="osint-badge">${esc(v)}</span>`).join('')
+      : '<span class="osint-hint">—</span>';
+  }
+  function osintError(err) {
+    return '<div class="osint-empty">⚠ ' + esc(err && err.message ? err.message : err) + '</div>';
+  }
+
   function openOsint(sessionId = null) {
     osintFocus = sessionId || null;
     osintTitle.textContent = sessionId ? sessionLabelById(sessionId) : 'Vue globale';
@@ -2308,8 +2396,13 @@ function initAdmin() {
       b.classList.toggle('active', b.dataset.tab === osintTab);
     });
     if (osintTab === 'ips') renderOsintIps();
+    else if (osintTab === 'domains') renderOsintDomains();
+    else if (osintTab === 'contacts') renderOsintContacts();
+    else if (osintTab === 'exif') renderOsintExif();
     else if (osintTab === 'links') renderOsintLinks();
-    else renderOsintFingerprints();
+    else if (osintTab === 'fingerprints') renderOsintFingerprints();
+    else if (osintTab === 'cases') renderOsintCases();
+    else renderOsintHistory();
   }
 
   function renderOsintIps() {
@@ -2430,21 +2523,501 @@ function initAdmin() {
       : '<div class="no-data">Aucune empreinte d’appareil collectée.</div>';
   }
 
-  function exportOsint() {
-    const report = {
+  /* ---- Domaines ---- */
+  function renderOsintDomains() {
+    osintContent.innerHTML = `
+      <div class="osint-card">
+        <h3>🌐 Analyse d'un domaine <code>RDAP · DNS over HTTPS · certificats</code></h3>
+        <div class="osint-form">
+          <input id="osintDomainInput" type="text" placeholder="exemple.com" spellcheck="false" value="${esc(osintLast.domain)}">
+          <button type="button" class="btn-cmd" id="osintDomainRun">Analyser</button>
+        </div>
+        <div class="osint-hint">Aucune requête n'est envoyée au site analysé : uniquement des registres publics et des services de résolution DNS.</div>
+      </div>
+      <div id="osintDomainResult"></div>`;
+    if (osintLast.domain) {
+      const cached = domainCache.get(osintLast.domain);
+      if (cached) paintDomain(cached);
+    }
+  }
+
+  async function runOsintDomain() {
+    const input = $('osintDomainInput');
+    const domain = input ? input.value.trim().toLowerCase()
+      .replace(/^https?:\/\//, '').split('/')[0] : '';
+    if (!domain) return;
+    osintLast.domain = domain;
+    const out = $('osintDomainResult');
+    if (!out) return;
+    out.innerHTML = '<div class="osint-loading">⏳ Analyse en cours (registre, DNS, certificats)…</div>';
+    try {
+      let data = domainCache.get(domain);
+      if (!data) {
+        data = await osintPost('/api/admin/osint/domain', { domain });
+        domainCache.set(domain, data);
+        osintNote('domain', domain,
+          data.ok ? (data.sources || []).join(', ') : (data.error || 'échec'));
+      }
+      paintDomain(data);
+    } catch (err) { out.innerHTML = osintError(err); }
+  }
+
+  function paintDomain(data) {
+    const out = $('osintDomainResult');
+    if (!out || !data) return;
+    if (!data.ok) { out.innerHTML = osintError(data.error); return; }
+    const r = data.rdap || {}, dns = data.dns || {};
+    const q = encodeURIComponent(data.domain);
+    out.innerHTML = `
+      <div class="osint-card">
+        <h3>📋 ${esc(data.domain)} <code>${esc((data.sources || []).join(' · ') || 'source inconnue')}${data.cached ? ' · cache 24 h' : ''}</code></h3>
+        <div class="osint-section-title">Registre (RDAP)</div>
+        ${osintFields([
+          ['Registrar', r.registrar], ['Création', r.registered],
+          ['Mise à jour', r.updated], ['Expiration', r.expires],
+          ['Serveurs DNS', (r.nameservers || []).join(', ')],
+          ['Statuts', (r.status || []).join(', ')],
+        ])}
+        <div class="osint-section-title">Résolution DNS</div>
+        ${osintFields([
+          ['A', (dns.A || []).join(', ')], ['AAAA', (dns.AAAA || []).join(', ')],
+          ['MX', (dns.MX || []).join(', ')], ['NS', (dns.NS || []).join(', ')],
+          ['TXT', (dns.TXT || []).join(' | ')],
+        ])}
+        <div class="osint-section-title">Sous-domaines certifiés (${(data.subdomains || []).length})</div>
+        <div>${osintBadges(data.subdomains || [])}</div>
+        <div class="osint-links">
+          <a href="https://rdap.org/domain/${q}" target="_blank" rel="noopener">RDAP ↗</a>
+          <a href="https://dns.google/resolve?name=${q}&amp;type=A" target="_blank" rel="noopener">DNS Google ↗</a>
+          <a href="https://crt.sh/?q=%25.${q}" target="_blank" rel="noopener">crt.sh ↗</a>
+          ${searchLink('Google', data.domain, 'google')}
+        </div>
+        ${(data.errors || []).length ? '<div class="osint-hint">Sources partielles : ' + esc(data.errors.join(' · ')) + '</div>' : ''}
+        <div class="osint-hint">${esc(data.note || '')}</div>
+      </div>`;
+  }
+
+  /* ---- E-mail / téléphone ---- */
+  function renderOsintContacts() {
+    const emailData = contactCache.get('email:' + osintLast.email);
+    const phoneData = contactCache.get('phone:' + osintLast.phone);
+    osintContent.innerHTML = `
+      <div class="osint-card">
+        <h3>✉️ Adresse e-mail <code>vérification technique</code></h3>
+        <div class="osint-form">
+          <input id="osintEmailInput" type="email" placeholder="nom@domaine.com" spellcheck="false" value="${esc(osintLast.email)}">
+          <button type="button" class="btn-cmd" id="osintEmailRun">Vérifier</button>
+        </div>
+        <div id="osintEmailResult">${emailData ? emailHtml(emailData) : ''}</div>
+      </div>
+      <div class="osint-card">
+        <h3>📞 Numéro de téléphone <code>libphonenumber</code></h3>
+        <div class="osint-form">
+          <input id="osintPhoneInput" type="text" placeholder="+33 6 12 34 56 78" spellcheck="false" value="${esc(osintLast.phone)}">
+          <button type="button" class="btn-cmd" id="osintPhoneRun">Valider</button>
+        </div>
+        <div id="osintPhoneResult">${phoneData ? phoneHtml(phoneData) : ''}</div>
+      </div>`;
+  }
+
+  async function runOsintContact(kind) {
+    const input = $(kind === 'email' ? 'osintEmailInput' : 'osintPhoneInput');
+    const value = input ? input.value.trim() : '';
+    if (!value) return;
+    osintLast[kind] = value;
+    const out = $(kind === 'email' ? 'osintEmailResult' : 'osintPhoneResult');
+    if (!out) return;
+    out.innerHTML = '<div class="osint-loading">⏳ Analyse en cours…</div>';
+    try {
+      const cacheKey = kind + ':' + value;
+      let data = contactCache.get(cacheKey);
+      if (!data) {
+        data = await osintPost('/api/admin/osint/' + kind,
+          kind === 'email' ? { email: value } : { phone: value });
+        contactCache.set(cacheKey, data);
+        osintNote(kind, value, data.ok ? (data.error || 'analysé') : data.error);
+      }
+      out.innerHTML = kind === 'email' ? emailHtml(data) : phoneHtml(data);
+    } catch (err) { out.innerHTML = osintError(err); }
+  }
+
+  function emailHtml(data) {
+    if (!data.ok) return osintError(data.error);
+    const q = encodeURIComponent(data.domain);
+    return `${osintFields([
+      ['Adresse', data.email], ['Domaine', data.domain], ['Fournisseur', data.provider],
+      ['Jetable', data.disposable ? 'oui' : 'non'],
+      ['Serveurs MX', (data.mx || []).join(', ')],
+      ['DNS configuré', data.dnsConfigured ? 'oui' : 'non'],
+    ])}
+      <div class="osint-links">
+        <a href="https://dns.google/resolve?name=${q}&amp;type=MX" target="_blank" rel="noopener">MX via DNS Google ↗</a>
+      </div>
+      <div class="osint-hint">${esc(data.note || '')}</div>`;
+  }
+
+  function phoneHtml(data) {
+    if (!data.ok) return osintError(data.error);
+    return `${osintFields([
+      ['Format international', data.international], ['Format E.164', data.e164],
+      ['Format national', data.national], ['Indicatif pays', '+' + data.countryCode],
+      ['Région', data.region || '—'], ['Valide', data.valid ? 'oui' : 'non'],
+      ['Type', data.type], ['Opérateur', data.carrier || 'non disponible'],
+    ])}
+      <div class="osint-hint">${esc(data.note || '')}</div>`;
+  }
+
+  /* ---- EXIF ---- */
+  function renderOsintExif() {
+    osintContent.innerHTML = `
+      <div class="osint-card">
+        <h3>🖼 Métadonnées EXIF des captures <code>${osintFocus ? esc(shortId(osintFocus)) : 'toutes les sessions'}</code></h3>
+        <div class="case-toolbar">
+          <button type="button" class="btn-cmd" id="osintExifRun">Extraire les métadonnées</button>
+          <span class="osint-hint">Analyse limitée aux photos enregistrées par cette plateforme.</span>
+        </div>
+      </div>
+      <div id="osintExifResult"></div>`;
+    if (osintLast.exif) paintExif(exifCache.get(osintFocus || '*'));
+  }
+
+  async function runOsintExif() {
+    const out = $('osintExifResult');
+    if (!out) return;
+    out.innerHTML = '<div class="osint-loading">⏳ Lecture des métadonnées…</div>';
+    const files = [];
+    for (const e of entries) {
+      if (e.event === 'photo_captured' && e.file &&
+          (!osintFocus || e.sessionId === osintFocus) && files.indexOf(e.file) < 0) {
+        files.push(e.file);
+      }
+    }
+    const cacheKey = osintFocus || '*';
+    try {
+      let data = exifCache.get(cacheKey);
+      if (!data) {
+        data = files.length
+          ? await osintPost('/api/admin/osint/exif', { files: files.slice(0, 100) })
+          : await osintPost('/api/admin/osint/exif', { sessionId: osintFocus || '' });
+        exifCache.set(cacheKey, data);
+        osintNote('exif', osintFocus || 'captures', (data.count || 0) + ' image(s) analysée(s)');
+      }
+      osintLast.exif = true;
+      paintExif(data);
+    } catch (err) { out.innerHTML = osintError(err); }
+  }
+
+  function paintExif(data) {
+    const out = $('osintExifResult');
+    if (!out) return;
+    if (!data || !data.images || !data.images.length) {
+      out.innerHTML = '<div class="osint-empty">Aucune photo disponible.</div>';
+      return;
+    }
+    out.innerHTML = data.images.map(img => {
+      if (img.error) {
+        return '<div class="osint-card"><h3>' + esc(img.file) + '</h3>'
+          + osintError(img.error) + '</div>';
+      }
+      const gps = img.gps || {};
+      const fields = [
+        ['Fichier', img.file], ['Dimensions', img.width + ' × ' + img.height],
+        ['Format', img.format],
+        ['Appareil', [img.Make, img.Model].filter(Boolean).join(' ')],
+        ['Logiciel', img.Software], ['Date originale', img.DateTimeOriginal || img.DateTime],
+        ['ISO', img.ISOSpeedRatings], ['Exposition', img.ExposureTime],
+        ['Ouverture', img.FNumber], ['Focale', img.FocalLength],
+        ['Objectif', img.LensModel], ['Auteur', img.Artist],
+        ['Copyright', img.Copyright],
+        ['GPS', gps.lat !== undefined
+          ? gps.lat + ', ' + gps.lon + (gps.altitude ? ' · alt. ' + gps.altitude : '') : ''],
+      ];
+      return `<div class="osint-card">
+        <h3>🖼 ${esc(img.file)} <code>${esc(img.width + ' × ' + img.height)}</code></h3>
+        <div class="case-media"><img src="/api/media/${encodeURIComponent(img.file)}" alt="${esc(img.file)}" loading="lazy"></div>
+        ${osintFields(fields)}
+        ${gps.lat !== undefined ? '<div class="osint-links"><a href="https://www.google.com/maps?q=' + encodeURIComponent(gps.lat + ',' + gps.lon) + '" target="_blank" rel="noopener">Voir la position ↗</a></div>' : ''}
+      </div>`;
+    }).join('');
+  }
+
+  /* ---- Dossiers d'enquête ---- */
+  function renderOsintCases() {
+    osintContent.innerHTML = `
+      <div class="osint-card">
+        <h3>🗂 Dossiers d'enquête <code>${osintCases.length} dossier(s)</code></h3>
+        <div class="osint-form">
+          <input id="osintCaseTitle" placeholder="Titre du dossier" maxlength="120">
+          <input id="osintCaseDesc" placeholder="Description (facultatif)" maxlength="4000">
+          <button type="button" class="btn-cmd" id="osintCaseCreate">+ Créer</button>
+        </div>
+        <div class="osint-hint">Dossiers, notes, chronologies et preuves sont enregistrés côté serveur.</div>
+      </div>
+      <div id="osintCaseList">${caseListHtml()}</div>
+      <div id="osintCaseDetail"></div>`;
+    refreshOsintCases();
+    if (osintCase) paintCase(osintCase);
+  }
+
+  function caseListHtml() {
+    if (!osintCases.length) {
+      return '<div class="osint-empty">Aucun dossier. Créez-en un pour centraliser les preuves.</div>';
+    }
+    return osintCases.map(c => `<div class="osint-row">
+      <button type="button" class="btn-cmd" data-case-open="${c.id}">📂 ${esc(c.title)}</button>
+      <small>${esc(c.description || 'Sans description')}</small>
+      <small>${esc(fmtDate(Date.parse(c.updatedAt)))} · ${c.itemCount || 0} preuve(s) · ${c.mediaCount || 0} fichier(s)</small>
+      <button type="button" class="btn-cmd danger" data-case-delete="${c.id}">🗑</button>
+    </div>`).join('');
+  }
+
+  async function refreshOsintCases() {
+    try {
+      const data = await osintStore('case_list');
+      osintCases = data.cases || [];
+      const list = $('osintCaseList');
+      if (list) list.innerHTML = caseListHtml();
+      const counter = osintContent.querySelector('.osint-card h3 code');
+      if (counter) counter.textContent = osintCases.length + ' dossier(s)';
+    } catch (err) {
+      const list = $('osintCaseList');
+      if (list) list.innerHTML = osintError(err);
+    }
+  }
+
+  async function openOsintCase(id) {
+    const detail = $('osintCaseDetail');
+    if (detail) detail.innerHTML = '<div class="osint-loading">⏳ Chargement du dossier…</div>';
+    try {
+      const data = await osintStore('case_get', { caseId: id });
+      if (!data.ok) throw new Error(data.error || 'Dossier introuvable');
+      osintCase = data;
+      paintCase(data);
+    } catch (err) {
+      if (detail) detail.innerHTML = osintError(err);
+    }
+  }
+
+  function caseItemHtml(i) {
+    const meta = i.meta || {};
+    return `<div class="case-item">
+      <div class="case-item-head">
+        <span><span class="osint-badge hi">${esc(i.kind)}</span> ${esc(i.content)}</span>
+        <button type="button" class="btn-cmd danger" data-case-item-delete="${i.id}">✕</button>
+      </div>
+      <div class="case-item-meta">${esc(fmtDate(Date.parse(i.at || i.createdAt)))}${i.source ? ' · ' + esc(i.source) : ''}${meta.from || meta.to ? ' · ' + esc([meta.from, meta.to].filter(Boolean).join(' → ')) : ''}</div>
+    </div>`;
+  }
+
+  function caseGraphSvg(entities) {
+    if (!entities.length) {
+      return '<div class="osint-empty">Ajoutez des entités avec une relation « depuis → vers » pour afficher le graphe.</div>';
+    }
+    const nodes = new Set();
+    const edges = [];
+    for (const e of entities) {
+      const name = String(e.content || '').slice(0, 36);
+      nodes.add(name);
+      const meta = e.meta || {};
+      const from = meta.from ? String(meta.from).slice(0, 36) : '';
+      const to = meta.to ? String(meta.to).slice(0, 36) : '';
+      if (from) { nodes.add(from); edges.push([from, name]); }
+      if (to) { nodes.add(to); edges.push([name, to]); }
+    }
+    const w = 800, h = Math.max(240, nodes.size * 60);
+    const pts = Array.from(nodes).map((name, i) => ({
+      name,
+      x: 150 + (i % 2) * (w - 300),
+      y: 50 + i * ((h - 100) / Math.max(1, nodes.size - 1)),
+    }));
+    const pos = new Map(pts.map(p => [p.name, p]));
+    const lines = edges.map(([a, b]) => {
+      const p1 = pos.get(a), p2 = pos.get(b);
+      return p1 && p2
+        ? `<line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}"></line>` : '';
+    }).join('');
+    const circles = pts.map(p =>
+      `<circle cx="${p.x}" cy="${p.y}" r="5"></circle><text x="${p.x + 10}" y="${p.y + 3}">${esc(p.name)}</text>`
+    ).join('');
+    return `<svg class="case-graph" viewBox="0 0 ${w} ${h}">${lines}${circles}</svg>`;
+  }
+
+  function paintCase(data) {
+    const out = $('osintCaseDetail');
+    if (!out) return;
+    const c = data.case, items = data.items || [], media = data.media || [];
+    const timeline = items.filter(i => i.kind === 'timeline' || i.at)
+      .sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    const entities = items.filter(i => i.kind === 'entity');
+    out.innerHTML = `
+      <div class="osint-card">
+        <h3>📂 ${esc(c.title)} <code>#${c.id} · ${esc(c.status)}</code></h3>
+        <div class="osint-form">
+          <input id="osintCaseEditTitle" value="${esc(c.title)}" maxlength="120">
+          <select id="osintCaseStatus">
+            <option value="open" ${c.status === 'open' ? 'selected' : ''}>Ouvert</option>
+            <option value="active" ${c.status === 'active' ? 'selected' : ''}>En cours</option>
+            <option value="closed" ${c.status === 'closed' ? 'selected' : ''}>Clôturé</option>
+          </select>
+          <button type="button" class="btn-cmd" id="osintCaseSave">Enregistrer</button>
+          <button type="button" class="btn-cmd danger" id="osintCaseDelete">🗑 Supprimer</button>
+          <button type="button" class="btn-cmd" id="osintCaseClose">Fermer</button>
+        </div>
+        <div class="osint-hint">${esc(c.description || '')}</div>
+      </div>
+      <div class="osint-card">
+        <h3>➕ Ajouter une preuve</h3>
+        <div class="osint-form">
+          <select id="osintItemKind">
+            <option value="note">Note</option>
+            <option value="timeline">Événement de chronologie</option>
+            <option value="entity">Entité / relation</option>
+            <option value="link">Lien public</option>
+            <option value="finding">Conclusion</option>
+            <option value="search">Recherche</option>
+          </select>
+          <input id="osintItemContent" placeholder="Contenu de la preuve" maxlength="4000">
+          <input id="osintItemSource" placeholder="Source (facultatif)" maxlength="200">
+          <input id="osintItemAt" type="datetime-local" title="Date de l'événement (facultatif)">
+          <button type="button" class="btn-cmd" id="osintItemAdd">Ajouter</button>
+        </div>
+        <div class="osint-form" id="osintRelationRow" hidden>
+          <input id="osintRelFrom" placeholder="Relation depuis (ex. domaine)">
+          <input id="osintRelTo" placeholder="Relation vers (ex. adresse IP)">
+        </div>
+        <div class="osint-form">
+          <input type="file" id="osintMediaFile" accept="image/*,application/pdf,text/plain">
+          <button type="button" class="btn-cmd" id="osintMediaAdd">📎 Joindre le fichier</button>
+        </div>
+      </div>
+      <div class="osint-card">
+        <h3>🕒 Chronologie <code>${timeline.length} événement(s)</code></h3>
+        ${timeline.length ? timeline.map(caseItemHtml).join('') : '<div class="osint-empty">Aucun événement daté.</div>'}
+      </div>
+      <div class="osint-card">
+        <h3>🔗 Graphe de relations <code>${entities.length} entité(s)</code></h3>
+        ${caseGraphSvg(entities)}
+      </div>
+      <div class="osint-card">
+        <h3>📎 Preuves (${items.length})</h3>
+        ${items.length ? items.map(caseItemHtml).join('') : '<div class="osint-empty">Aucune preuve enregistrée.</div>'}
+      </div>
+      <div class="osint-card">
+        <h3>🖼 Fichiers joints (${media.length})</h3>
+        <div class="case-media">${media.length ? media.map(m => `<figure>
+          ${m.contentType && m.contentType.indexOf('image/') === 0
+            ? '<a href="/api/admin/osint/media?id=' + m.id + '" target="_blank" rel="noopener"><img src="/api/admin/osint/media?id=' + m.id + '" alt="' + esc(m.name) + '"></a>'
+            : '<a href="/api/admin/osint/media?id=' + m.id + '" target="_blank" rel="noopener">' + esc(m.name) + '</a>'}
+          <figcaption>${esc(m.name)} · ${Math.round((m.size || 0) / 1024)} Ko</figcaption>
+          <button type="button" class="btn-cmd danger" data-case-media-delete="${m.id}">🗑</button>
+        </figure>`).join('') : '<span class="osint-empty">Aucun fichier joint.</span>'}</div>
+      </div>`;
+  }
+
+  async function addOsintCaseItem() {
+    if (!osintCase) return;
+    const kind = $('osintItemKind').value;
+    const content = $('osintItemContent').value.trim();
+    if (!content) { window.alert('Saisissez le contenu de la preuve.'); return; }
+    const at = $('osintItemAt').value
+      ? new Date($('osintItemAt').value).toISOString() : '';
+    const meta = kind === 'entity' ? {
+      from: $('osintRelFrom') ? $('osintRelFrom').value.trim() : '',
+      to: $('osintRelTo') ? $('osintRelTo').value.trim() : '',
+    } : {};
+    try {
+      const result = await osintStore('item_add', {
+        caseId: osintCase.case.id, kind, content,
+        source: $('osintItemSource').value.trim(), at, meta,
+      });
+      if (!result.ok) throw new Error(result.error || 'ajout impossible');
+      await openOsintCase(osintCase.case.id);
+      await refreshOsintCases();
+    } catch (err) { window.alert('Ajout impossible : ' + err.message); }
+  }
+
+  async function addOsintCaseMedia() {
+    if (!osintCase) return;
+    const input = $('osintMediaFile');
+    const file = input && input.files && input.files[0];
+    if (!file) { window.alert('Choisissez un fichier.'); return; }
+    if (file.size > 3_000_000) { window.alert('Fichier trop volumineux (3 Mo maximum).'); return; }
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error('lecture du fichier'));
+        reader.readAsDataURL(file);
+      });
+      const base64 = dataUrl.split(',')[1] || '';
+      const result = await osintStore('media_add', {
+        caseId: osintCase.case.id, name: file.name,
+        contentType: file.type || 'application/pdf', data: base64,
+      });
+      if (!result.ok) throw new Error(result.error || 'ajout impossible');
+      await openOsintCase(osintCase.case.id);
+      await refreshOsintCases();
+    } catch (err) { window.alert('Ajout impossible : ' + err.message); }
+  }
+
+  /* ---- Historique ---- */
+  function renderOsintHistory() {
+    osintContent.innerHTML = `
+      <div class="osint-card">
+        <h3>📚 Historique des recherches <code>${osintHistory.length} entrée(s)</code></h3>
+        <div class="case-toolbar">
+          <button type="button" class="btn-cmd danger" id="osintHistoryClear">Effacer l'historique</button>
+        </div>
+      </div>
+      <div id="osintHistoryList"></div>`;
+    refreshOsintHistory();
+  }
+
+  async function refreshOsintHistory() {
+    try {
+      const data = await osintStore('history_list');
+      osintHistory = data.history || [];
+      paintHistory();
+    } catch (err) {
+      const list = $('osintHistoryList');
+      if (list) list.innerHTML = osintError(err);
+    }
+  }
+
+  function paintHistory() {
+    const out = $('osintHistoryList');
+    if (!out) return;
+    if (!osintHistory.length) {
+      out.innerHTML = '<div class="osint-empty">Aucune recherche enregistrée.</div>';
+      return;
+    }
+    out.innerHTML = osintHistory.map(h => `<div class="case-item">
+      <div class="case-item-head"><span><span class="osint-badge hi">${esc(h.kind)}</span> ${esc(h.query)}</span></div>
+      <div class="case-item-meta">${esc(fmtDate(Date.parse(h.at || h.createdAt)))} · ${esc(h.summary || '')}</div>
+    </div>`).join('');
+  }
+
+  /* ---- Synthèse, export et rapport ---- */
+  function osintSnapshot() {
+    return {
       generatedAt: new Date().toISOString(),
       scope: osintFocus || 'all',
       sessions: osintSessions().map(s => ({
-        id: s.id,
-        name: sessionName(s),
+        id: s.id, name: sessionName(s),
         first: new Date(timestamp(s.first)).toISOString(),
         last: new Date(timestamp(s.last)).toISOString(),
-        events: s.events.length,
-        ips: ipsOf(s),
-        fingerprint: fingerprintOf(s),
+        events: s.events.length, ips: ipsOf(s), fingerprint: fingerprintOf(s),
       })),
       ipEnrichment: Array.from(ipCache, ([ip, data]) => ({ ip, data })),
+      domains: Array.from(domainCache, ([domain, data]) => ({ domain, data })),
+      contacts: Array.from(contactCache, ([target, data]) => ({ target, data })),
+      exif: Array.from(exifCache, ([scope, data]) => ({ scope, data })),
+      cases: osintCases, caseDetail: osintCase, history: osintHistory,
     };
+  }
+
+  function exportOsint() {
+    const report = osintSnapshot();
     const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -2452,6 +3025,100 @@ function initAdmin() {
     a.download = 'osint-rapport.json';
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  function buildOsintReportHtml() {
+    const snap = osintSnapshot();
+    const table = (headers, rows) => rows.length
+      ? '<table><thead><tr>' + headers.map(h => '<th>' + esc(h) + '</th>').join('')
+        + '</tr></thead><tbody>' + rows.map(r => '<tr>'
+          + r.map(c => '<td>' + esc(c === undefined || c === null ? '' : c) + '</td>').join('')
+          + '</tr>').join('') + '</tbody></table>'
+      : '<p class="empty">Aucune donnée collectée pour cette section.</p>';
+    const sessionRows = snap.sessions.map(s => [
+      sessionLabel(s), s.ips.join(', '), s.fingerprint, s.events,
+      fmtDate(timestamp(s.last)),
+    ]);
+    const ipRows = snap.ipEnrichment.map(({ ip, data }) => [
+      ip, [data.country, data.city].filter(Boolean).join(' · '),
+      data.isp, data.as, data.source || '', data.cached ? 'cache' : 'direct',
+    ]);
+    const domainRows = snap.domains.map(({ domain, data }) => [
+      domain, (data.rdap || {}).registrar || '',
+      (data.rdap || {}).registered || '', (data.rdap || {}).expires || '',
+      ((data.dns || {}).A || []).join(', '), (data.subdomains || []).length,
+    ]);
+    const contactRows = snap.contacts.map(({ target, data }) => [
+      target, data.provider || data.type || '',
+      data.mx ? (data.mx || []).join(', ') : '',
+      data.valid !== undefined ? (data.valid ? 'valide' : 'invalide') : '',
+    ]);
+    const exifRows = [];
+    for (const group of snap.exif) {
+      for (const img of (group.data.images || [])) {
+        exifRows.push([
+          img.file, [img.Make, img.Model].filter(Boolean).join(' '),
+          img.DateTimeOriginal || img.DateTime || '',
+          img.gps && img.gps.lat !== undefined
+            ? img.gps.lat + ', ' + img.gps.lon : '',
+          img.width + ' × ' + img.height,
+        ]);
+      }
+    }
+    const caseBlocks = snap.cases.map(c => {
+      const detail = snap.caseDetail && snap.caseDetail.case &&
+        snap.caseDetail.case.id === c.id ? snap.caseDetail : null;
+      const items = detail ? (detail.items || []) : [];
+      return `<section><h2>${esc(c.title)} <small>#${c.id} · ${esc(c.status)}</small></h2>
+        <p>${esc(c.description || '')}</p>
+        ${table(['Type', 'Contenu', 'Date', 'Source'], items.map(i => [
+          i.kind, i.content, fmtDate(Date.parse(i.at || i.createdAt)), i.source || '',
+        ]))}
+        <p class="hint">${c.itemCount || 0} preuve(s) · ${c.mediaCount || 0} fichier(s) joint(s)</p></section>`;
+    }).join('');
+    const historyRows = snap.history.map(h => [
+      fmtDate(Date.parse(h.at || h.createdAt)), h.kind, h.query, h.summary || '',
+    ]);
+    return `<!doctype html><html lang="fr"><head><meta charset="utf-8">
+      <title>Rapport d'investigation OSINT</title><style>
+        *{box-sizing:border-box}body{font:13px/1.5 -apple-system,Segoe UI,Roboto,Arial,sans-serif;
+        color:#1b1f24;background:#fff;margin:0;padding:28px 34px}
+        header{border-bottom:2px solid #1b7f4b;padding-bottom:14px;margin-bottom:20px}
+        h1{margin:0;font-size:22px}h2{font-size:15px;margin:22px 0 8px;color:#1b7f4b}
+        h2 small{font-weight:400;color:#777;font-size:11px}
+        p{margin:5px 0}.meta{color:#666;font-size:11px}.hint{color:#777;font-size:11px}
+        .empty{color:#888;font-style:italic}
+        table{width:100%;border-collapse:collapse;font-size:11px;margin-top:6px}
+        th,td{border:1px solid #d8dee4;padding:6px 8px;text-align:left;vertical-align:top;
+        word-break:break-word}th{background:#f1f5f2;color:#245}
+        footer{margin-top:30px;border-top:1px solid #ccc;padding-top:10px;color:#777;font-size:10px}
+        @media print{body{padding:0}h2{page-break-after:avoid}table{page-break-inside:auto}
+        tr{page-break-inside:avoid}section{page-break-inside:avoid}}
+      </style></head><body>
+      <header><h1>Rapport d'investigation OSINT</h1>
+        <p class="meta">Généré le ${esc(fmtDate(Date.now()))} · Périmètre : ${esc(snap.scope === 'all' ? 'vue globale' : snap.scope)}</p>
+      </header>
+      <section><h2>1. Sessions et corrélations</h2>
+        ${table(['Session', 'Adresses IP', 'Empreinte', 'Événements', 'Dernière activité'], sessionRows)}</section>
+      <section><h2>2. Enrichissement des adresses IP</h2>
+        ${table(['IP', 'Localisation', 'Fournisseur', 'ASN', 'Source', 'Mode'], ipRows)}</section>
+      <section><h2>3. Investigation de domaines</h2>
+        ${table(['Domaine', 'Registrar', 'Création', 'Expiration', 'Adresses A', 'Sous-domaines'], domainRows)}</section>
+      <section><h2>4. Vérifications e-mail et téléphone</h2>
+        ${table(['Cible', 'Fournisseur / type', 'MX', 'Résultat'], contactRows)}</section>
+      <section><h2>5. Métadonnées EXIF</h2>
+        ${table(['Fichier', 'Appareil', 'Date', 'GPS', 'Dimensions'], exifRows)}</section>
+      <section><h2>6. Dossiers d'enquête</h2>${caseBlocks || '<p class="empty">Aucun dossier.</p>'}</section>
+      <section><h2>7. Historique des recherches</h2>
+        ${table(['Date', 'Type', 'Requête', 'Résultat'], historyRows)}</section>
+      <footer>Rapport produit par YOUSSELF · sources publiques uniquement · aucune recherche de profilage de particuliers, aucun accès à des bases de fuites ou au dark web.</footer>
+      </body></html>`;
+  }
+
+  function openOsintReport() {
+    showReportPreview(buildOsintReportHtml(), { id: 'osint-' + Date.now(), events: [] });
+    $('rmTitle').textContent = 'OSINT · '
+      + (osintFocus ? sessionLabelById(osintFocus) : 'Vue globale');
   }
 
   /* ---------- Données ---------- */
@@ -2583,6 +3250,108 @@ function initAdmin() {
   $('osintBtn').addEventListener('click', () => openOsint());
   $('osintClose').addEventListener('click', closeOsint);
   $('osintExport').addEventListener('click', exportOsint);
+  $('osintReport').addEventListener('click', openOsintReport);
+  osintContent.addEventListener('click', async ev => {
+    const t = ev.target;
+    if (t.closest('#osintDomainRun')) { runOsintDomain(); return; }
+    if (t.closest('#osintEmailRun')) { runOsintContact('email'); return; }
+    if (t.closest('#osintPhoneRun')) { runOsintContact('phone'); return; }
+    if (t.closest('#osintExifRun')) { runOsintExif(); return; }
+    const caseOpen = t.closest('[data-case-open]');
+    if (caseOpen) { openOsintCase(Number(caseOpen.dataset.caseOpen)); return; }
+
+    if (t.closest('#osintCaseCreate')) {
+      try {
+        const res = await osintStore('case_create', {
+          title: $('osintCaseTitle').value.trim(),
+          description: $('osintCaseDesc').value.trim(),
+        });
+        if (!res.ok) throw new Error(res.error || 'création impossible');
+        $('osintCaseTitle').value = '';
+        $('osintCaseDesc').value = '';
+        await refreshOsintCases();
+        await openOsintCase(res.case.id);
+      } catch (err) { window.alert('Création impossible : ' + err.message); }
+      return;
+    }
+
+    const caseDelete = t.closest('[data-case-delete]');
+    const caseId = caseDelete ? Number(caseDelete.dataset.caseDelete)
+                  : (t.closest('#osintCaseDelete') && osintCase
+                     ? osintCase.case.id : 0);
+    if (caseDelete || t.closest('#osintCaseDelete')) {
+      if (!caseId || !window.confirm('Supprimer ce dossier et toutes ses preuves ?')) return;
+      const res = await osintStore('case_delete', { caseId });
+      if (!res.ok) { window.alert('Suppression impossible.'); return; }
+      if (osintCase && osintCase.case.id === caseId) {
+        osintCase = null;
+        const detail = $('osintCaseDetail');
+        if (detail) detail.innerHTML = '';
+      }
+      await refreshOsintCases();
+      return;
+    }
+
+    if (t.closest('#osintCaseSave')) {
+      if (!osintCase) return;
+      const res = await osintStore('case_update', {
+        caseId: osintCase.case.id,
+        title: $('osintCaseEditTitle').value.trim(),
+        status: $('osintCaseStatus').value,
+      });
+      if (!res.ok) { window.alert('Mise à jour impossible.'); return; }
+      await refreshOsintCases();
+      await openOsintCase(osintCase.case.id);
+      return;
+    }
+    if (t.closest('#osintCaseClose')) {
+      osintCase = null;
+      const detail = $('osintCaseDetail');
+      if (detail) detail.innerHTML = '';
+      return;
+    }
+    if (t.closest('#osintItemAdd')) { addOsintCaseItem(); return; }
+    if (t.closest('#osintMediaAdd')) { addOsintCaseMedia(); return; }
+
+    const itemDelete = t.closest('[data-case-item-delete]');
+    if (itemDelete && osintCase) {
+      await osintStore('item_delete', {
+        caseId: osintCase.case.id, itemId: Number(itemDelete.dataset.caseItemDelete),
+      });
+      await openOsintCase(osintCase.case.id);
+      await refreshOsintCases();
+      return;
+    }
+    const mediaDelete = t.closest('[data-case-media-delete]');
+    if (mediaDelete && osintCase) {
+      await osintStore('media_delete', {
+        caseId: osintCase.case.id, mediaId: Number(mediaDelete.dataset.caseMediaDelete),
+      });
+      await openOsintCase(osintCase.case.id);
+      await refreshOsintCases();
+      return;
+    }
+    if (t.closest('#osintHistoryClear')) {
+      if (!window.confirm('Effacer tout l’historique des recherches ?')) return;
+      await osintStore('history_clear');
+      osintHistory = [];
+      paintHistory();
+      const counter = osintContent.querySelector('.osint-card h3 code');
+      if (counter) counter.textContent = '0 entrée(s)';
+    }
+  });
+  osintContent.addEventListener('change', ev => {
+    if (ev.target && ev.target.id === 'osintItemKind') {
+      const row = $('osintRelationRow');
+      if (row) row.hidden = ev.target.value !== 'entity';
+    }
+  });
+  osintContent.addEventListener('keydown', ev => {
+    if (ev.key !== 'Enter') return;
+    if (ev.target.id === 'osintDomainInput') runOsintDomain();
+    else if (ev.target.id === 'osintEmailInput') runOsintContact('email');
+    else if (ev.target.id === 'osintPhoneInput') runOsintContact('phone');
+  });
   osintModal.addEventListener('click', ev => {
     if (ev.target === osintModal) { closeOsint(); return; }
     const tab = ev.target.closest('[data-tab]');

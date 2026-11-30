@@ -151,6 +151,27 @@ l'expiration du plan gratuit PostgreSQL.
 | `GET /api/media/<fichier>` | session admin | Photo enregistrée |
 | `GET /api/video/<fichier>` | session admin | Vidéo WebM (lecture avec `Range`, code 206) |
 | `GET /api/session/<id>/captures.zip` | session admin | Toutes les captures d'une session |
+| `GET /api/admin/osint/ip?ip=…` | session admin | Géolocalisation IP (cache 24 h, sources publiques) |
+| `POST /api/admin/osint/domain` | session admin | RDAP, DNS over HTTPS et sous-domaines certifiés |
+| `POST /api/admin/osint/email` | session admin | Syntaxe, fournisseur, MX et domaine jetable |
+| `POST /api/admin/osint/phone` | session admin | Validation/formatage international (libphonenumber) |
+| `POST /api/admin/osint/exif` | session admin | Métadonnées EXIF des captures enregistrées |
+| `POST /api/admin/osint/store` | session admin | Dossiers, preuves, chronologie, graphe et historique |
+| `GET /api/admin/osint/media?id=…` | session admin | Fichier joint à un dossier d'enquête |
+
+### Périmètre OSINT
+
+L'espace admin fournit une plateforme d'investigation **technique** : domaines
+(RDAP/DNS/certificats), réputation géographique des IP, validation technique
+e-mail/téléphone, EXIF des photos collectées, dossiers d'enquête avec preuves,
+chronologie, graphe de relations, historique, export JSON et rapport imprimable
+(PDF via le navigateur). Les résultats sont mis en cache 24 h et aucune requête
+n'est envoyée directement au site analysé.
+
+La plateforme ne réalise pas de profilage de particuliers (recherche de profils
+sociaux à partir d'un nom, d'un e-mail ou d'un numéro, anciennes identités,
+photos de profil), ne scanne pas des systèmes tiers et n'accède pas à des bases
+de fuites ou au dark web.
 
 Le journal brut (`/events.jsonl`), `captures/`, `videos/` et les fichiers
 `.py`, `.pyc`, `.exe` ne sont **jamais** servis aux visiteurs : ils renvoient

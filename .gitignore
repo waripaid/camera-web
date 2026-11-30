@@ -19,3 +19,6 @@ monoutils/
 
 # Journaux locaux du maintien en eveil (peuvent contenir des statuts, jamais de secret)
 keep-alive.log
+
+# Stockage local des dossiers OSINT (developpement sans Postgres)
+osint_store.json
