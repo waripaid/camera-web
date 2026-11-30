@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
-  <title id="pageTitle">Portail</title>
+  <title id="pageTitle">Athéna — Portail sécurisé</title>
   <style id="viewStyle"></style>
 </head>
 <body>
@@ -70,86 +70,184 @@
   <!-- ============================ CSS LOGIN ============================ -->
   <template id="css-login">
     :root {
-      --bg: #050806; --panel: #0b120e; --line: #1d3024;
-      --ink: #e8fff0; --muted: #829e8d; --green: #00ff00;
-      --green-soft: #5cff8a; --green-bg: rgba(0,255,0,.085); --red: #ff5566;
+      --bg: #040706; --line: #1d3024; --ink: #e9fff2; --muted: #86a292;
+      --green: #00ff6a; --green-2: #8cffbd; --cyan: #58d9ff;
+      --green-bg: rgba(0,255,106,.09); --red: #ff5566;
     }
     * { box-sizing: border-box; }
+    html, body { min-height: 100%; }
     body {
-      margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
+      margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 28px;
       font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       color: var(--ink); line-height: 1.5; -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
       background:
-        radial-gradient(900px 500px at 85% -10%, rgba(0,255,0,.10), transparent 70%),
-        radial-gradient(700px 420px at -10% 110%, rgba(0,255,0,.06), transparent 70%),
+        radial-gradient(1000px 620px at 82% -12%, rgba(0,255,106,.12), transparent 68%),
+        radial-gradient(760px 520px at -8% 108%, rgba(88,217,255,.08), transparent 70%),
         var(--bg);
     }
     body::before {
-      content: ""; position: fixed; inset: 0; pointer-events: none; opacity: .32;
+      content: ""; position: fixed; inset: 0; pointer-events: none; opacity: .28;
       background-image:
-        linear-gradient(rgba(0,255,0,.04) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(0,255,0,.04) 1px, transparent 1px);
-      background-size: 44px 44px;
-      mask-image: radial-gradient(circle at 50% 40%, #000, transparent 75%);
+        linear-gradient(rgba(0,255,106,.05) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0,255,106,.05) 1px, transparent 1px);
+      background-size: 46px 46px;
+      mask-image: radial-gradient(circle at 50% 42%, #000, transparent 78%);
     }
-    .card {
+    .auth-shell {
+      position: relative; z-index: 1; width: min(1080px, 100%);
+      display: grid; grid-template-columns: 1.05fr .95fr; gap: 22px; align-items: stretch;
+    }
+    .auth-showcase {
+      position: relative; overflow: hidden; min-height: 560px; padding: 38px 40px;
+      display: flex; flex-direction: column; justify-content: space-between;
+      border: 1px solid rgba(0,255,106,.16); border-radius: 26px;
+      background: linear-gradient(155deg, rgba(12,28,19,.95), rgba(4,8,6,.97));
+      box-shadow: inset 0 0 90px rgba(0,255,106,.045), 0 30px 80px rgba(0,0,0,.55);
+    }
+    .orb {
+      position: absolute; border-radius: 50%; pointer-events: none;
+      filter: blur(2px); animation: drift 16s ease-in-out infinite alternate;
+    }
+    .orb-a {
+      width: 340px; height: 340px; right: -130px; top: -120px;
+      background: radial-gradient(circle, rgba(0,255,106,.16), transparent 68%);
+    }
+    .orb-b {
+      width: 280px; height: 280px; left: -110px; bottom: -120px;
+      background: radial-gradient(circle, rgba(88,217,255,.12), transparent 70%);
+      animation-delay: -7s;
+    }
+    .showcase-top, .showcase-copy, .showcase-foot { position: relative; z-index: 1; }
+    .showcase-top { display: flex; align-items: center; gap: 13px; }
+    .monogram, .mini-mark {
+      display: grid; place-items: center; flex: 0 0 auto;
+      font-family: Georgia, "Times New Roman", serif; font-weight: 700;
+      color: #041007; background: linear-gradient(140deg, var(--green-2), var(--green));
+      box-shadow: 0 0 30px rgba(0,255,106,.32);
+    }
+    .monogram { width: 46px; height: 46px; border-radius: 14px; font-size: 1.55rem; }
+    .mini-mark { width: 42px; height: 42px; border-radius: 12px; font-size: 1.35rem; }
+    .wordmark {
+      font-size: .92rem; font-weight: 800; letter-spacing: .34em; color: var(--ink);
+    }
+    .eyebrow {
+      margin: 0; font-size: .66rem; font-weight: 800; letter-spacing: .2em;
+      text-transform: uppercase; color: var(--green-2);
+    }
+    .showcase-copy h2 {
+      margin: 12px 0 14px; font-size: clamp(2rem, 4vw, 3.05rem);
+      line-height: 1.08; letter-spacing: -.035em; font-weight: 750;
+    }
+    .showcase-copy h2 em { font-style: normal; color: var(--green-2); }
+    .lead { margin: 0; max-width: 38ch; font-size: .94rem; color: var(--muted); }
+    .showcase-features { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 26px; }
+    .showcase-features span {
+      display: inline-flex; align-items: center; gap: 7px; padding: 7px 11px;
+      border: 1px solid rgba(0,255,106,.18); border-radius: 999px;
+      background: rgba(0,255,106,.045); font-size: .71rem; color: #b9d6c4;
+    }
+    .showcase-features i { font-style: normal; color: var(--green); }
+    .showcase-foot {
+      display: flex; align-items: center; gap: 9px; font-size: .72rem; color: var(--muted);
+    }
+    .pulse-dot {
+      width: 7px; height: 7px; border-radius: 50%; background: var(--green);
+      animation: pulse 2.4s infinite;
+    }
+    .version { margin-left: auto; font-family: ui-monospace, Consolas, monospace; }
+    .auth-panel { display: grid; place-items: center; }
+    .auth-card {
       position: relative; width: min(420px, 100%); padding: 34px 32px 28px;
-      background: linear-gradient(180deg, rgba(16,26,20,.97), rgba(11,18,14,.98));
-      border: 1px solid #234431; border-radius: 20px;
-      box-shadow: 0 30px 80px rgba(0,0,0,.65), 0 0 60px rgba(0,255,0,.07);
+      background: linear-gradient(180deg, rgba(15,26,19,.98), rgba(8,13,10,.99));
+      border: 1px solid #244733; border-radius: 22px;
+      box-shadow: 0 30px 80px rgba(0,0,0,.7), 0 0 70px rgba(0,255,106,.06);
     }
-    .card::before {
+    .auth-card::before {
       content: ""; position: absolute; inset: 0 0 auto; height: 2px;
-      border-radius: 20px 20px 0 0;
-      background: linear-gradient(90deg, transparent, var(--green), transparent);
-      box-shadow: 0 0 24px rgba(0,255,0,.5);
+      border-radius: 22px 22px 0 0;
+      background: linear-gradient(90deg, transparent, var(--green), var(--cyan), transparent);
+      box-shadow: 0 0 26px rgba(0,255,106,.45);
     }
-    .brand { text-align: center; margin-bottom: 26px; }
-    .brand .shield {
-      width: 54px; height: 54px; margin: 0 auto 14px; border-radius: 15px;
-      display: grid; place-items: center; font-size: 1.45rem;
-      background: var(--green-bg); color: var(--green);
-      border: 1px solid rgba(0,255,0,.38); box-shadow: 0 0 30px rgba(0,255,0,.18);
-    }
-    .brand h1 { margin: 0 0 5px; font-size: 1.35rem; letter-spacing: -.02em; }
-    .brand p { margin: 0; font-size: .82rem; color: var(--muted); }
+    .auth-card-top { display: flex; align-items: center; gap: 13px; }
+    .auth-card h1 { margin: 3px 0 0; font-size: 1.25rem; letter-spacing: -.02em; }
+    .auth-intro { margin: 0 0 22px; font-size: .82rem; color: var(--muted); }
     label {
-      display: block; font-size: .74rem; font-weight: 700; letter-spacing: .08em;
+      display: block; font-size: .72rem; font-weight: 800; letter-spacing: .1em;
       text-transform: uppercase; color: var(--muted); margin: 0 0 7px;
     }
-    .field { margin-bottom: 17px; }
+    .field { margin-bottom: 16px; }
+    .input-wrap { position: relative; }
     input {
-      width: 100%; padding: 12px 14px; font: inherit; font-size: .92rem;
+      width: 100%; padding: 12px 42px 12px 40px; font: inherit; font-size: .92rem;
       color: var(--ink); background: #070d09; border: 1px solid var(--line);
-      border-radius: 10px; transition: border-color .18s, box-shadow .18s;
+      border-radius: 11px; transition: border-color .18s, box-shadow .18s;
     }
     input::placeholder { color: #4d6657; }
     input:focus {
       outline: none; border-color: var(--green);
-      box-shadow: 0 0 0 3px var(--green-bg), 0 0 18px rgba(0,255,0,.12);
+      box-shadow: 0 0 0 3px var(--green-bg), 0 0 20px rgba(0,255,106,.12);
     }
-    button {
-      width: 100%; padding: 12px; margin-top: 6px; font: inherit;
-      font-size: .92rem; font-weight: 800; letter-spacing: .02em;
-      color: #041007; background: var(--green); border: 1px solid var(--green);
-      border-radius: 10px; cursor: pointer; box-shadow: 0 10px 30px rgba(0,255,0,.14);
+    .input-wrap:focus-within .input-icon { color: var(--green); }
+    .input-icon {
+      position: absolute; left: 14px; top: 50%; transform: translateY(-50%);
+      color: #5f8a70; font-size: .84rem; pointer-events: none; transition: color .18s;
+    }
+    .reveal {
+      position: absolute; right: 7px; top: 50%; transform: translateY(-50%);
+      background: transparent; border: 0; color: var(--muted); cursor: pointer;
+      padding: 6px 8px; font-size: .95rem; line-height: 1;
+    }
+    .reveal:hover { color: var(--green-2); }
+    #submitBtn {
+      width: 100%; display: flex; align-items: center; justify-content: space-between;
+      padding: 13px 16px; margin-top: 8px; font: inherit; font-size: .93rem;
+      font-weight: 850; letter-spacing: .02em; color: #041007;
+      background: linear-gradient(90deg, var(--green), var(--green-2));
+      border: 0; border-radius: 11px; cursor: pointer;
+      box-shadow: 0 12px 34px rgba(0,255,106,.18);
       transition: filter .18s, transform .18s, box-shadow .18s;
     }
-    button:hover:not(:disabled) { filter: brightness(1.12); box-shadow: 0 12px 34px rgba(0,255,0,.24); }
-    button:active:not(:disabled) { transform: translateY(1px); }
-    button:disabled { opacity: .55; cursor: not-allowed; }
+    #submitBtn:hover:not(:disabled) {
+      filter: brightness(1.08); box-shadow: 0 14px 40px rgba(0,255,106,.28);
+    }
+    #submitBtn:active:not(:disabled) { transform: translateY(1px); }
+    #submitBtn:disabled { opacity: .6; cursor: wait; }
+    .btn-arrow { font-size: 1.15rem; line-height: 1; }
     .error {
-      display: none; margin: 0 0 16px; padding: 10px 12px; border-radius: 9px;
+      display: none; margin: 0 0 16px; padding: 10px 12px; border-radius: 10px;
       background: rgba(255,85,102,.09); border: 1px solid rgba(255,85,102,.35);
-      color: #ff8b96; font-size: .82rem;
+      color: #ff9aa4; font-size: .81rem;
     }
     .error.visible { display: block; }
-    .back {
-      display: block; text-align: center; margin-top: 20px; font-size: .78rem;
-      color: var(--muted); text-decoration: none; transition: color .18s;
+    .auth-meta {
+      display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      margin-top: 18px; font-size: .7rem; color: var(--muted);
     }
-    .back:hover { color: var(--green-soft); }
-    @media (max-width: 480px) { .card { padding: 28px 22px 24px; } }
+    .back { color: var(--muted); text-decoration: none; transition: color .18s; }
+    .back:hover { color: var(--green-2); }
+    @keyframes pulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(0,255,106,.45); }
+      70% { box-shadow: 0 0 0 8px rgba(0,255,106,0); }
+    }
+    @keyframes drift {
+      from { transform: translate3d(0,0,0) scale(1); }
+      to { transform: translate3d(-22px,18px,0) scale(1.08); }
+    }
+    @media (max-width: 900px) {
+      body { padding: 18px; }
+      .auth-shell { grid-template-columns: 1fr; max-width: 440px; }
+      .auth-showcase { min-height: auto; padding: 22px 24px; border-radius: 20px; }
+      .showcase-copy { display: none; }
+      .showcase-foot { margin-top: 18px; }
+    }
+    @media (max-width: 480px) {
+      .auth-showcase { display: none; }
+      .auth-card { padding: 28px 22px 24px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .orb, .pulse-dot { animation: none; }
+    }
   </template>
 
   <!-- ============================ CSS ADMIN ============================ -->
@@ -685,34 +783,86 @@
 
   <!-- ============================ VIEW LOGIN ============================ -->
   <template id="view-login">
-    <form class="card" id="loginForm" autocomplete="off">
-      <div class="brand">
-        <div class="shield">🛡️</div>
-        <h1>Administration</h1>
-        <p>Accès au journal des accès</p>
-      </div>
+    <div class="auth-shell">
+      <section class="auth-showcase" aria-label="Présentation d'Athéna">
+        <div class="orb orb-a" aria-hidden="true"></div>
+        <div class="orb orb-b" aria-hidden="true"></div>
 
-      <p class="error" id="errorMsg">Identifiant ou mot de passe incorrect.</p>
+        <div class="showcase-top">
+          <div class="monogram" aria-hidden="true">Α</div>
+          <div class="wordmark">ATHÉNA</div>
+        </div>
 
-      <div class="field">
-        <label for="username">Identifiant</label>
-        <input type="text" id="username" name="username" autocomplete="off" autocapitalize="none" spellcheck="false" required>
-      </div>
-      <div class="field">
-        <label for="password">Mot de passe</label>
-        <input type="password" id="password" name="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required>
-      </div>
+        <div class="showcase-copy">
+          <p class="eyebrow">Centre de supervision sécurisé</p>
+          <h2>Le contrôle,<br><em>en temps réel.</em></h2>
+          <p class="lead">Un espace unique pour consulter les sessions, les preuves et les investigations OSINT dans un cadre strictement autorisé.</p>
+          <div class="showcase-features">
+            <span><i aria-hidden="true">●</i> Sessions live</span>
+            <span><i aria-hidden="true">●</i> Galerie de preuves</span>
+            <span><i aria-hidden="true">●</i> OSINT technique</span>
+          </div>
+        </div>
 
-      <button type="submit" id="submitBtn">Se connecter</button>
-    </form>
+        <div class="showcase-foot">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <span>Accès réservé aux administrateurs</span>
+          <span class="version">v2.0</span>
+        </div>
+      </section>
+
+      <section class="auth-panel">
+        <form class="auth-card" id="loginForm" autocomplete="off">
+          <div class="auth-card-top">
+            <div class="mini-mark" aria-hidden="true">Α</div>
+            <div>
+              <p class="eyebrow">Espace administrateur</p>
+              <h1>Connexion</h1>
+            </div>
+          </div>
+          <p class="auth-intro">Authentifiez-vous pour ouvrir le centre de supervision Athéna.</p>
+          <p class="error" id="errorMsg" role="alert" aria-live="polite"></p>
+
+          <div class="field">
+            <label for="username">Identifiant</label>
+            <div class="input-wrap">
+              <span class="input-icon" aria-hidden="true">◉</span>
+              <input type="text" id="username" name="username" placeholder="Votre identifiant"
+                     autocomplete="off" autocapitalize="none" spellcheck="false" required>
+            </div>
+          </div>
+          <div class="field">
+            <label for="password">Mot de passe</label>
+            <div class="input-wrap">
+              <span class="input-icon" aria-hidden="true">✦</span>
+              <input type="password" id="password" name="password" placeholder="••••••••••••"
+                     autocomplete="off" autocapitalize="none" autocorrect="off"
+                     spellcheck="false" required>
+              <button type="button" class="reveal" id="revealPassword"
+                      aria-label="Afficher le mot de passe" title="Afficher le mot de passe">👁</button>
+            </div>
+          </div>
+
+          <button type="submit" id="submitBtn">
+            <span class="btn-label">Se connecter</span>
+            <span class="btn-arrow" aria-hidden="true">→</span>
+          </button>
+
+          <div class="auth-meta">
+            <span>Session chiffrée · accès contrôlé</span>
+            <a class="back" id="loginBack" href="/">Retour au portail</a>
+          </div>
+        </form>
+      </section>
+    </div>
   </template>
 
   <!-- ============================ VIEW ADMIN ============================ -->
   <template id="view-admin">
     <header class="topbar">
       <div class="brand">
-        <span class="shield">🛡</span>
-        <span>Administration<small>Portail sécurisé · supervision temps réel</small></span>
+        <span class="shield">Α</span>
+        <span>Athéna<small>Administration · supervision temps réel</small></span>
       </div>
       <div class="top-actions">
         <button type="button" id="toggleSide">☰ Sessions</button>
@@ -829,9 +979,9 @@
   'use strict';
 
   const TITLES = {
-    portal: "Lecteur PDF — documents",
-    login:  "Connexion — Administration",
-    admin:  "Administration — Centre de supervision",
+    portal: "Athéna — Portail de simulation",
+    login:  "Athéna — Connexion administration",
+    admin:  "Athéna — Centre de supervision",
   };
 
   const last = location.pathname.split('/').filter(Boolean).pop() || 'index.html';
@@ -1334,24 +1484,44 @@ function initPortal() {
 function initLogin() {
   const form = document.getElementById('loginForm');
   const errorMsg = document.getElementById('errorMsg');
+  const usernameInput = document.getElementById('username');
+  const passwordInput = document.getElementById('password');
+  const revealBtn = document.getElementById('revealPassword');
   const submitBtn = document.getElementById('submitBtn');
+  const submitLabel = submitBtn.querySelector('.btn-label');
+  const loginBack = document.getElementById('loginBack');
   const key = getKey();
 
+  loginBack.href = key ? '/?key=' + encodeURIComponent(key) : '/';
+
   // Évite qu'un ancien identifiant enregistré soit réutilisé par le navigateur.
-  document.getElementById('username').value = '';
-  document.getElementById('password').value = '';
+  usernameInput.value = '';
+  passwordInput.value = '';
+
+  revealBtn.addEventListener('click', () => {
+    const show = passwordInput.type === 'password';
+    passwordInput.type = show ? 'text' : 'password';
+    revealBtn.textContent = show ? '🙈' : '👁';
+    const label = show ? 'Masquer le mot de passe' : 'Afficher le mot de passe';
+    revealBtn.setAttribute('aria-label', label);
+    revealBtn.title = label;
+    passwordInput.focus();
+  });
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    errorMsg.textContent = '';
     errorMsg.classList.remove('visible');
     submitBtn.disabled = true;
+    submitBtn.setAttribute('aria-busy', 'true');
+    submitLabel.textContent = 'Connexion en cours…';
     try {
       const res = await fetch(withKey('/api/admin/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          username: document.getElementById('username').value,
-          password: document.getElementById('password').value,
+          username: usernameInput.value,
+          password: passwordInput.value,
           key
         })
       });
@@ -1368,6 +1538,8 @@ function initLogin() {
       errorMsg.classList.add('visible');
     } finally {
       submitBtn.disabled = false;
+      submitBtn.removeAttribute('aria-busy');
+      submitLabel.textContent = 'Se connecter';
     }
   });
 }
@@ -3111,7 +3283,7 @@ function initAdmin() {
       <section><h2>6. Dossiers d'enquête</h2>${caseBlocks || '<p class="empty">Aucun dossier.</p>'}</section>
       <section><h2>7. Historique des recherches</h2>
         ${table(['Date', 'Type', 'Requête', 'Résultat'], historyRows)}</section>
-      <footer>Rapport produit par YOUSSELF · sources publiques uniquement · aucune recherche de profilage de particuliers, aucun accès à des bases de fuites ou au dark web.</footer>
+      <footer>Rapport produit par Athéna · sources publiques uniquement · aucune recherche de profilage de particuliers, aucun accès à des bases de fuites ou au dark web.</footer>
       </body></html>`;
   }
 

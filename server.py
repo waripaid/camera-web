@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Serveur de lab pour le portail de simulation — version production (Render).
+Serveur Athéna — portail de simulation et centre de supervision — version production (Render).
 
 Corrections majeures par rapport à la version initiale :
 - /api/admin/login et /api/admin/logout ne dépendent PLUS du cookie labkey
@@ -668,7 +668,7 @@ def throttled_json(url: str, minimum_interval: float) -> dict:
         if wait > 0:
             time.sleep(wait)
         request = Request(url, headers={
-            "User-Agent": "LabPortal/2.0 (deployed on Render; contact via site)",
+            "User-Agent": "Athena/2.0 (deployed on Render; contact via site)",
             "Accept-Language": "fr",
         })
         with urlopen(request, timeout=8) as response:
@@ -770,7 +770,7 @@ def enrich_geo_async(session_id: str, lat: float, lon: float, ip: str) -> None:
 
 def _osint_fetch(url: str, timeout: int = 6):
     req = Request(url, headers={
-        "User-Agent": "LabPortal-OSINT/1.0",
+        "User-Agent": "Athena-OSINT/1.0",
         "Accept": "application/json",
     })
     with urlopen(req, timeout=timeout) as resp:
@@ -1584,7 +1584,7 @@ def osint_media_bytes(media_id: int) -> tuple[bytes, str] | None:
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version = "LabPortal/2.0"
+    server_version = "Athena/2.0"
 
     # ---- Helpers de réponse ----
 

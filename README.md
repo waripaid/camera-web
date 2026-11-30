@@ -1,8 +1,9 @@
-# Portail de simulation — collecte locale
+# Athéna — portail de simulation et centre de supervision
 
-Exercice Red Team / Blue Team **100 % local**. Le portail présente deux documents
-PDF et conditionne leur ouverture/téléchargement à trois vérifications :
-**caméra**, **localisation** et **contrôle anti-robot**.
+Athéna est une solution de démonstration **100 % locale** pour un exercice Red
+Team / Blue Team. Le portail présente deux documents PDF et conditionne leur
+ouverture/téléchargement à trois vérifications : **caméra**, **localisation** et
+**contrôle anti-robot**.
 
 **Aucun écran de consentement ni case à cocher** : l'environnement est strictement
 local (`127.0.0.1`, aucun tunnel). Seules les invites natives du navigateur sont
@@ -199,7 +200,8 @@ et `pois` (JSON des lieux proches avec distance en mètres).
 
 Identifiants : définis uniquement par `ADMIN_USER` et `ADMIN_PASSWORD` dans
 l'environnement (jamais de valeur par défaut ni de secret dans le dépôt). La
-page de connexion reprend le thème sombre vert de l'espace admin (`#00ff00`).
+page de connexion reprend l'identité Athéna : thème sombre, accents verts et
+mise en page en deux panneaux.
 
 - Le jeton `key=...` ouvre le portail et la page de connexion ; les données
   exigent une session admin (`/api/events`, `/api/stream`, `/admin.html`).
