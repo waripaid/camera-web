@@ -157,7 +157,7 @@ l'expiration du plan gratuit PostgreSQL.
 | `POST /api/admin/osint/email` | session admin | Syntaxe, fournisseur, MX et domaine jetable |
 | `POST /api/admin/osint/phone` | session admin | Validation/formatage international (libphonenumber) |
 | `POST /api/admin/osint/exif` | session admin | Métadonnées EXIF des captures enregistrées |
-| `POST /api/admin/osint/store` | session admin | Dossiers, preuves, chronologie, graphe et historique |
+| `POST /api/admin/osint/store` | session admin | Dossiers, preuves, chronologie, graphes d'enquête et historique |
 | `GET /api/admin/osint/media?id=…` | session admin | Fichier joint à un dossier d'enquête |
 
 ### Périmètre OSINT
@@ -165,9 +165,10 @@ l'expiration du plan gratuit PostgreSQL.
 L'espace admin fournit une plateforme d'investigation **technique** : domaines
 (RDAP/DNS/certificats), réputation géographique des IP, validation technique
 e-mail/téléphone, EXIF des photos collectées, dossiers d'enquête avec preuves,
-chronologie, graphe de relations, historique, export JSON et rapport imprimable
-(PDF via le navigateur). Les résultats sont mis en cache 24 h et aucune requête
-n'est envoyée directement au site analysé.
+chronologie, graphes d'enquête personnalisés (nœuds, liens, positions, SVG),
+historique, export JSON et rapport imprimable (PDF via le navigateur). Les
+résultats sont mis en cache 24 h et aucune requête n'est envoyée directement au
+site analysé.
 
 La plateforme ne réalise pas de profilage de particuliers (recherche de profils
 sociaux à partir d'un nom, d'un e-mail ou d'un numéro, anciennes identités,

@@ -312,6 +312,13 @@ CREATE TABLE IF NOT EXISTS osint_history (
     data JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Graphes d'enquête créés par l'administrateur (structure JSONB, sans binary).
+CREATE TABLE IF NOT EXISTS osint_graphs (
+    id BIGSERIAL PRIMARY KEY,
+    data JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 """
 
 
@@ -892,6 +899,12 @@ PHONE_TYPES = {
     phonenumbers.PhoneNumberType.VOICEMAIL: "Messagerie vocale",
 }
 ITEM_KINDS = {"note", "link", "entity", "timeline", "search", "finding"}
+GRAPH_NODE_TYPES = {
+    "entity", "domain", "ip", "email", "phone", "person",
+    "org", "location", "event", "evidence",
+}
+GRAPH_MAX_NODES = 80
+GRAPH_MAX_EDGES = 160
 
 
 def osint_cached(key: str, producer):
@@ -1189,16 +1202,85 @@ def _iso_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _graph_coord(value, fallback: float) -> float:
+    """Coordonnee SVG bornee et finie, avec repli sur une disposition auto."""
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return fallback
+    if num != num or num in (float("inf"), float("-inf")):
+        return fallback
+    return round(max(0.0, min(2400.0, num)), 1)
+
+
+def _clean_graph(value: dict | None) -> dict:
+    """Normalise un graphe d'enquete avant persistance (tailles bornees)."""
+    src = value if isinstance(value, dict) else {}
+    nodes, seen = [], set()
+    raw_nodes = src.get("nodes")
+    for index, raw in enumerate(
+            raw_nodes[:GRAPH_MAX_NODES] if isinstance(raw_nodes, list) else []):
+        if not isinstance(raw, dict):
+            continue
+        label = str(raw.get("label", raw.get("name", ""))).strip()[:120]
+        if not label:
+            continue
+        node_id = str(raw.get("id", "")).strip()[:80]
+        if not node_id or node_id in seen:
+            node_id = "n" + str(index + 1)
+            while node_id in seen:
+                node_id += "b"
+        seen.add(node_id)
+        kind = str(raw.get("kind", "entity")).strip().lower()
+        if kind not in GRAPH_NODE_TYPES:
+            kind = "entity"
+        nodes.append({
+            "id": node_id, "label": label, "kind": kind,
+            "note": str(raw.get("note", ""))[:600],
+            "x": _graph_coord(raw.get("x"), 140 + (index % 4) * 180),
+            "y": _graph_coord(raw.get("y"), 90 + (index // 4) * 110),
+        })
+    edges = []
+    raw_edges = src.get("edges")
+    for raw in (raw_edges[:GRAPH_MAX_EDGES] if isinstance(raw_edges, list) else []):
+        if not isinstance(raw, dict):
+            continue
+        start = str(raw.get("from", "")).strip()[:80]
+        end = str(raw.get("to", "")).strip()[:80]
+        if not start or not end or start not in seen or end not in seen:
+            continue
+        edges.append({"from": start, "to": end,
+                      "label": str(raw.get("label", ""))[:160]})
+    return {
+        "title": str(src.get("title", "")).strip()[:120] or "Graphe sans titre",
+        "description": str(src.get("description", ""))[:600],
+        "nodes": nodes, "edges": edges,
+    }
+
+
+def _graph_dict(row) -> dict:
+    created = _json_safe(row.get("created_at")) or _iso_now()
+    updated = _json_safe(row.get("updated_at")) or created
+    data = row.get("data")
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except Exception:
+            data = {}
+    return {"id": int(row["id"]), **_clean_graph(data),
+            "createdAt": created, "updatedAt": updated}
+
+
 def _store_load() -> dict:
     try:
         data = json.loads(OSINT_STORE_FILE.read_text(encoding="utf-8"))
         if isinstance(data, dict):
-            for key in ("cases", "items", "media", "history"):
+            for key in ("cases", "items", "media", "history", "graphs"):
                 data.setdefault(key, [])
             return data
     except Exception:
         pass
-    return {"cases": [], "items": [], "media": [], "history": []}
+    return {"cases": [], "items": [], "media": [], "history": [], "graphs": []}
 
 
 def _store_save(data: dict) -> None:
@@ -1223,13 +1305,18 @@ def _case_dict(row) -> dict:
 
 
 def osint_store_action(action: str, payload: dict | None = None) -> dict:
-    """CRUD des dossiers, preuves et historique (Postgres ou fichier local)."""
+    """CRUD des dossiers, preuves, graphes et historique (Postgres ou fichier)."""
     payload = payload or {}
     case_id = payload.get("caseId", payload.get("id", 0))
     try:
         case_id = int(case_id)
     except (TypeError, ValueError):
         case_id = 0
+    graph_id = payload.get("graphId", 0)
+    try:
+        graph_id = int(graph_id)
+    except (TypeError, ValueError):
+        graph_id = 0
 
     if USE_DB:
         try:
@@ -1404,6 +1491,47 @@ def osint_store_action(action: str, payload: dict | None = None) -> dict:
                     if action == "history_clear":
                         cur.execute("DELETE FROM osint_history")
                         return {"ok": True}
+
+                    if action == "graph_list":
+                        cur.execute("SELECT id, data, created_at, updated_at "
+                                    "FROM osint_graphs ORDER BY updated_at DESC")
+                        return {"ok": True, "graphs": [
+                            _graph_dict(dict(zip(
+                                ("id", "data", "created_at", "updated_at"), row)))
+                            for row in cur.fetchall()]}
+
+                    if action == "graph_get":
+                        cur.execute("SELECT id, data, created_at, updated_at "
+                                    "FROM osint_graphs WHERE id=%s", (graph_id,))
+                        row = cur.fetchone()
+                        if not row:
+                            return {"ok": False, "error": "Graphe introuvable"}
+                        return {"ok": True, "graph": _graph_dict(dict(zip(
+                            ("id", "data", "created_at", "updated_at"), row)))}
+
+                    if action in ("graph_create", "graph_save"):
+                        data = _clean_graph(payload)
+                        raw = json.dumps(data, ensure_ascii=False)
+                        if graph_id:
+                            cur.execute(
+                                "UPDATE osint_graphs SET data=%s::jsonb, updated_at=now() "
+                                "WHERE id=%s RETURNING id, data, created_at, updated_at",
+                                (raw, graph_id))
+                            row = cur.fetchone()
+                            if not row:
+                                return {"ok": False, "error": "Graphe introuvable"}
+                        else:
+                            cur.execute(
+                                "INSERT INTO osint_graphs (data) VALUES (%s::jsonb) "
+                                "RETURNING id, data, created_at, updated_at", (raw,))
+                            row = cur.fetchone()
+                        saved = _graph_dict(dict(zip(
+                            ("id", "data", "created_at", "updated_at"), row)))
+                        return {"ok": True, "graph": saved}
+
+                    if action == "graph_delete":
+                        cur.execute("DELETE FROM osint_graphs WHERE id=%s", (graph_id,))
+                        return {"ok": cur.rowcount > 0}
         except Exception as exc:
             print(f"[db] action OSINT {action} impossible : {exc}", file=sys.stderr)
             return {"ok": False, "error": "Stockage indisponible"}
@@ -1552,6 +1680,52 @@ def osint_store_action(action: str, payload: dict | None = None) -> dict:
             store["history"] = []
             _store_save(store)
             return {"ok": True}
+
+        if action == "graph_list":
+            graphs = sorted(store["graphs"],
+                            key=lambda g: g.get("updatedAt", ""), reverse=True)
+            return {"ok": True, "graphs": [{
+                "id": int(g["id"]), **_clean_graph(g),
+                "createdAt": g.get("createdAt", ""),
+                "updatedAt": g.get("updatedAt", ""),
+            } for g in graphs]}
+
+        if action == "graph_get":
+            record = next((g for g in store["graphs"] if g["id"] == graph_id), None)
+            if not record:
+                return {"ok": False, "error": "Graphe introuvable"}
+            return {"ok": True, "graph": {
+                "id": int(record["id"]), **_clean_graph(record),
+                "createdAt": record.get("createdAt", ""),
+                "updatedAt": record.get("updatedAt", ""),
+            }}
+
+        if action in ("graph_create", "graph_save"):
+            data = _clean_graph(payload)
+            existing = next((g for g in store["graphs"]
+                             if g["id"] == graph_id), None) if graph_id else None
+            now = _iso_now()
+            if existing:
+                existing.update(data)
+                existing["updatedAt"] = now
+                record = existing
+            else:
+                record = {
+                    "id": max([g["id"] for g in store["graphs"]] or [0]) + 1,
+                    **data, "createdAt": now, "updatedAt": now,
+                }
+                store["graphs"].append(record)
+            _store_save(store)
+            return {"ok": True, "graph": {
+                "id": int(record["id"]), **_clean_graph(record),
+                "createdAt": record["createdAt"], "updatedAt": record["updatedAt"],
+            }}
+
+        if action == "graph_delete":
+            before = len(store["graphs"])
+            store["graphs"] = [g for g in store["graphs"] if g["id"] != graph_id]
+            _store_save(store)
+            return {"ok": len(store["graphs"]) < before}
     return {"ok": False, "error": "Action inconnue"}
 
 

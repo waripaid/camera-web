@@ -539,6 +539,36 @@
     .case-graph text { fill: var(--muted); font-size: 9px; }
     .case-graph line { stroke: var(--green); stroke-width: 1; opacity: .55; }
     .case-graph circle { fill: var(--panel-2); stroke: var(--green); stroke-width: 1.4; }
+
+    .graph-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .graph-toolbar select {
+      flex: 1 1 220px; min-width: 160px; color: var(--ink); background: var(--panel);
+      border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; font-size: .76rem;
+    }
+    .graph-layout { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 12px; align-items: start; }
+    .graph-stage {
+      min-height: 460px; overflow: auto; border: 1px solid var(--line); border-radius: 12px;
+      background: radial-gradient(700px 420px at 50% 40%, rgba(0,255,0,.045), transparent 70%), #050a07;
+    }
+    .graph-stage svg { width: 100%; min-height: 460px; display: block; touch-action: none; }
+    .graph-node { cursor: grab; }
+    .graph-node.dragging { cursor: grabbing; }
+    .graph-node text { fill: var(--ink); font-size: 11px; font-weight: 650; paint-order: stroke; stroke: #050a07; stroke-width: 3px; }
+    .graph-node.selected circle { stroke: #fff; stroke-width: 2.6; }
+    .graph-edge { stroke: #3d8a5d; stroke-width: 1.6; opacity: .85; }
+    .graph-edge-label { fill: var(--green-soft); font-size: 10px; paint-order: stroke; stroke: #050a07; stroke-width: 3px; }
+    .graph-side { display: grid; align-content: start; gap: 10px; }
+    .graph-side .osint-card { margin-bottom: 0; }
+    .graph-list { max-height: 190px; overflow-y: auto; padding-right: 3px; }
+    .graph-chip {
+      display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+      border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+      padding: 7px 9px; margin-bottom: 6px; font-size: .72rem;
+    }
+    .graph-chip .dot-kind { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+    .graph-chip button { margin-left: auto; padding: 2px 7px; font-size: .68rem; }
+    .graph-swatch { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+    @media (max-width: 1000px) { .graph-layout { grid-template-columns: 1fr; } }
     .chips { display: flex; gap: 8px; flex-wrap: wrap; }
     .chip {
       font-size: .73rem; font-weight: 650; padding: 6px 11px; border-radius: 8px;
@@ -965,6 +995,7 @@
           <button type="button" class="osint-tab" data-tab="contacts">✉️ E-mail / Tél.</button>
           <button type="button" class="osint-tab" data-tab="exif">🖼 EXIF</button>
           <button type="button" class="osint-tab" data-tab="links">🔗 Corrélations</button>
+          <button type="button" class="osint-tab" data-tab="graphs">🕸 Graphes</button>
           <button type="button" class="osint-tab" data-tab="fingerprints">🖥 Empreintes</button>
           <button type="button" class="osint-tab" data-tab="cases">🗂 Dossiers</button>
           <button type="button" class="osint-tab" data-tab="history">📚 Historique</button>
@@ -1620,7 +1651,23 @@ function initAdmin() {
   const osintLast = { domain: '', email: '', phone: '', exif: false };
   let osintCases = [];
   let osintCase = null;
+  let osintGraphs = [];
+  let osintGraph = null;
+  let osintGraphSelected = '';
   let osintHistory = [];
+
+  const GRAPH_TYPES = {
+    entity:   { label: 'Entité',      color: '#00ff6a' },
+    domain:   { label: 'Domaine',     color: '#58d9ff' },
+    ip:       { label: 'Adresse IP',  color: '#ffc247' },
+    email:    { label: 'E-mail',      color: '#c792ff' },
+    phone:    { label: 'Téléphone',   color: '#ff9f6a' },
+    person:   { label: 'Personne',    color: '#ff8b96' },
+    org:      { label: 'Organisation', color: '#7dd3fc' },
+    location: { label: 'Lieu',        color: '#86efac' },
+    event:    { label: 'Événement',   color: '#fde68a' },
+    evidence: { label: 'Preuve',      color: '#f0abfc' },
+  };
 
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
@@ -2572,6 +2619,7 @@ function initAdmin() {
     else if (osintTab === 'contacts') renderOsintContacts();
     else if (osintTab === 'exif') renderOsintExif();
     else if (osintTab === 'links') renderOsintLinks();
+    else if (osintTab === 'graphs') renderOsintGraphs();
     else if (osintTab === 'fingerprints') renderOsintFingerprints();
     else if (osintTab === 'cases') renderOsintCases();
     else renderOsintHistory();
@@ -2693,6 +2741,459 @@ function initAdmin() {
           <div class="osint-links">${searchLink('Rechercher cette empreinte', fp, 'google')}</div>
         </div>`).join('')
       : '<div class="no-data">Aucune empreinte d’appareil collectée.</div>';
+  }
+
+  /* ---- Graphes d'enquête ---- */
+  function blankOsintGraph() {
+    return { id: 0, title: 'Nouveau graphe', description: '',
+             nodes: [], edges: [], dirty: true };
+  }
+
+  function graphKind(kind) {
+    return GRAPH_TYPES[kind] || GRAPH_TYPES.entity;
+  }
+
+  function graphSlug(value) {
+    return String(value || 'graphe')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase().replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '').slice(0, 48) || 'graphe';
+  }
+
+  function graphNodeById(id) {
+    return osintGraph ? (osintGraph.nodes || []).find(n => n.id === id) : null;
+  }
+
+  function graphNodeLabel(id) {
+    const n = graphNodeById(id);
+    return n ? n.label : id;
+  }
+
+  function graphEdgePoints(a, b) {
+    const dx = Number(b.x) - Number(a.x);
+    const dy = Number(b.y) - Number(a.y);
+    const dist = Math.hypot(dx, dy) || 1;
+    const ux = dx / dist, uy = dy / dist;
+    return {
+      x1: Number(a.x) + ux * 11, y1: Number(a.y) + uy * 11,
+      x2: Number(b.x) - ux * 15, y2: Number(b.y) - uy * 15,
+    };
+  }
+
+  function graphSvgMarkup(g, interactive = true) {
+    const nodes = g.nodes || [], edges = g.edges || [];
+    const maxX = nodes.reduce((m, n) => Math.max(m, Number(n.x) || 0), 0);
+    const maxY = nodes.reduce((m, n) => Math.max(m, Number(n.y) || 0), 0);
+    const w = Math.max(900, Math.ceil((maxX + 240) / 50) * 50);
+    const h = Math.max(460, Math.ceil((maxY + 150) / 50) * 50);
+    const byId = new Map(nodes.map(n => [n.id, n]));
+    const edgeMarkup = edges.map((e, i) => {
+      const a = byId.get(e.from), b = byId.get(e.to);
+      if (!a || !b) return '';
+      const p = graphEdgePoints(a, b);
+      const mx = (p.x1 + p.x2) / 2, my = (p.y1 + p.y2) / 2;
+      return '<line class="graph-edge" data-edge="' + i + '" x1="' + p.x1.toFixed(1)
+        + '" y1="' + p.y1.toFixed(1) + '" x2="' + p.x2.toFixed(1)
+        + '" y2="' + p.y2.toFixed(1) + '" marker-end="url(#athenaArrow)"></line>'
+        + (e.label ? '<text class="graph-edge-label" data-edge-label="' + i + '" x="'
+          + mx.toFixed(1) + '" y="' + (my - 5).toFixed(1)
+          + '" text-anchor="middle">' + esc(e.label) + '</text>' : '');
+    }).join('');
+    const nodeMarkup = nodes.map(n => {
+      const t = graphKind(n.kind);
+      const cls = 'graph-node'
+        + (interactive && osintGraphSelected === n.id ? ' selected' : '');
+      const attrs = interactive ? ' data-node="' + esc(n.id) + '"' : '';
+      const x = Number(n.x) || 0, y = Number(n.y) || 0;
+      return '<g class="' + cls + '"' + attrs + ' transform="translate('
+        + x.toFixed(1) + ',' + y.toFixed(1) + ')">'
+        + '<title>' + esc(n.label) + (n.note ? ' — ' + esc(n.note) : '') + '</title>'
+        + '<circle r="11" fill="' + t.color + '" fill-opacity=".22" stroke="'
+        + t.color + '" stroke-width="1.6"></circle>'
+        + '<text x="16" y="4">' + esc(n.label) + '</text></g>';
+    }).join('');
+    return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Graphe d'enquête ${esc(g.title || '')}">
+      <defs><marker id="athenaArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#3d8a5d"></path></marker></defs>
+      ${edgeMarkup}${nodeMarkup}
+    </svg>`;
+  }
+
+  function updateGraphSvgPositions(svg) {
+    if (!osintGraph || !svg) return;
+    const byId = new Map(osintGraph.nodes.map(n => [n.id, n]));
+    svg.querySelectorAll('[data-edge]').forEach(line => {
+      const edge = osintGraph.edges[Number(line.dataset.edge)];
+      if (!edge) return;
+      const a = byId.get(edge.from), b = byId.get(edge.to);
+      if (!a || !b) return;
+      const p = graphEdgePoints(a, b);
+      line.setAttribute('x1', p.x1.toFixed(1));
+      line.setAttribute('y1', p.y1.toFixed(1));
+      line.setAttribute('x2', p.x2.toFixed(1));
+      line.setAttribute('y2', p.y2.toFixed(1));
+      const label = svg.querySelector('[data-edge-label="' + line.dataset.edge + '"]');
+      if (label) {
+        label.setAttribute('x', ((p.x1 + p.x2) / 2).toFixed(1));
+        label.setAttribute('y', (((p.y1 + p.y2) / 2) - 5).toFixed(1));
+      }
+    });
+  }
+
+  async function refreshGraphList() {
+    const data = await osintStore('graph_list');
+    if (!data.ok) throw new Error(data.error || 'liste indisponible');
+    osintGraphs = data.graphs || [];
+    paintGraphToolbar();
+  }
+
+  async function openOsintGraph(id) {
+    if (!id) return;
+    const data = await osintStore('graph_get', { graphId: id });
+    if (!data.ok) throw new Error(data.error || 'Graphe introuvable');
+    osintGraph = data.graph;
+    osintGraph.dirty = false;
+    osintGraphSelected = '';
+    paintGraphToolbar();
+    paintGraphEditor();
+  }
+
+  function paintGraphToolbar() {
+    const select = $('osintGraphSelect');
+    if (!select) return;
+    const blank = osintGraph && !osintGraph.id
+      ? '<option value="0" selected>Nouveau graphe (non enregistré)</option>' : '';
+    select.innerHTML = blank + (osintGraphs.length
+      ? osintGraphs.map(g => '<option value="' + g.id + '"'
+          + (osintGraph && g.id === osintGraph.id ? ' selected' : '') + '>'
+          + esc(g.title) + '</option>').join('')
+      : (blank ? '' : '<option value="">Aucun graphe enregistré</option>'));
+    const counter = $('osintGraphCount');
+    if (counter) counter.textContent = osintGraphs.length + ' graphe(s)'
+      + (osintGraph && osintGraph.dirty ? ' · modifications non enregistrées' : '');
+  }
+
+  function paintGraphEditor() {
+    const out = $('osintGraphEditor');
+    if (!out || !osintGraph) return;
+    const nodes = osintGraph.nodes || [], edges = osintGraph.edges || [];
+    const kindOptions = Object.entries(GRAPH_TYPES).map(([key, info]) =>
+      '<option value="' + key + '"' + (key === 'entity' ? ' selected' : '') + '>'
+      + esc(info.label) + '</option>').join('');
+    const nodeOptions = nodes.length
+      ? nodes.map(n => '<option value="' + esc(n.id) + '">'
+          + esc(n.label) + '</option>').join('')
+      : '<option value="">Ajoutez d’abord un nœud</option>';
+    const nodeChips = nodes.length ? nodes.map(n => `<div class="graph-chip">
+        <span class="dot-kind" style="background:${graphKind(n.kind).color}"></span>
+        <button type="button" class="btn-cmd" data-graph-node-select="${esc(n.id)}">${esc(n.label)}</button>
+        <span class="osint-hint">${esc(graphKind(n.kind).label)}</span>
+        <button type="button" class="btn-cmd danger" data-graph-node-del="${esc(n.id)}">✕</button>
+      </div>`).join('')
+      : '<div class="osint-empty">Aucun nœud. Ajoutez une entité pour commencer.</div>';
+    const edgeChips = edges.length ? edges.map((e, i) => `<div class="graph-chip">
+        <span class="graph-swatch" style="background:#3d8a5d"></span>
+        <span>${esc(graphNodeLabel(e.from))} → ${esc(graphNodeLabel(e.to))}</span>
+        <span class="osint-hint">${esc(e.label || 'lien')}</span>
+        <button type="button" class="btn-cmd danger" data-graph-edge-del="${i}">✕</button>
+      </div>`).join('') : '<div class="osint-empty">Aucun lien.</div>';
+    out.innerHTML = `
+      <div class="graph-layout">
+        <div class="graph-stage" id="osintGraphStage">${graphSvgMarkup(osintGraph)}</div>
+        <div class="graph-side">
+          <div class="osint-card">
+            <h3>Propriétés</h3>
+            <div class="osint-form">
+              <input id="osintGraphTitle" value="${esc(osintGraph.title)}" placeholder="Nom du graphe" maxlength="120">
+              <input id="osintGraphDesc" value="${esc(osintGraph.description)}" placeholder="Description (facultative)" maxlength="600">
+              <button type="button" class="btn-cmd" id="osintGraphApply">Appliquer</button>
+            </div>
+          </div>
+          <div class="osint-card">
+            <h3>➕ Nœud</h3>
+            <div class="osint-form">
+              <input id="osintGraphNodeLabel" placeholder="Ex. example.com" maxlength="120">
+              <select id="osintGraphNodeKind">${kindOptions}</select>
+              <input id="osintGraphNodeNote" placeholder="Note (facultative)" maxlength="600">
+              <button type="button" class="btn-cmd" id="osintGraphNodeAdd">Ajouter</button>
+            </div>
+            <div class="graph-list">${nodeChips}</div>
+          </div>
+          <div class="osint-card">
+            <h3>➕ Lien</h3>
+            <div class="osint-form">
+              <select id="osintGraphEdgeFrom">${nodeOptions}</select>
+              <select id="osintGraphEdgeTo">${nodeOptions}</select>
+              <input id="osintGraphEdgeLabel" placeholder="Relation (ex. résout vers)" maxlength="160">
+              <button type="button" class="btn-cmd" id="osintGraphEdgeAdd">Ajouter</button>
+            </div>
+            <div class="graph-list">${edgeChips}</div>
+          </div>
+          <div class="osint-card">
+            <h3>Disposition</h3>
+            <div class="case-toolbar">
+              <button type="button" class="btn-cmd" id="osintGraphAuto">↔ Réorganiser</button>
+              <button type="button" class="btn-cmd danger" id="osintGraphClear">🗑 Vider</button>
+            </div>
+            <div class="osint-hint">Glissez les nœuds sur le graphe pour les positionner, puis cliquez sur « Enregistrer ».</div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function graphMarkDirty() {
+    if (osintGraph) osintGraph.dirty = true;
+    paintGraphToolbar();
+  }
+
+  function graphUniqueId(label) {
+    const base = graphSlug(label);
+    let id = base, n = 2;
+    while (graphNodeById(id)) { id = base + '-' + n; n += 1; }
+    return id;
+  }
+
+  function applyGraphProperties() {
+    if (!osintGraph) return;
+    const title = $('osintGraphTitle'), desc = $('osintGraphDesc');
+    if (title) osintGraph.title = title.value.trim() || 'Graphe sans titre';
+    if (desc) osintGraph.description = desc.value.trim();
+    graphMarkDirty();
+  }
+
+  function addGraphNode() {
+    if (!osintGraph) return;
+    applyGraphProperties();
+    const labelInput = $('osintGraphNodeLabel');
+    const label = labelInput ? labelInput.value.trim() : '';
+    if (!label) { window.alert('Saisissez un libellé de nœud.'); return; }
+    const kind = $('osintGraphNodeKind') ? $('osintGraphNodeKind').value : 'entity';
+    const note = $('osintGraphNodeNote') ? $('osintGraphNodeNote').value.trim() : '';
+    osintGraph.nodes = osintGraph.nodes || [];
+    const i = osintGraph.nodes.length;
+    osintGraph.nodes.push({
+      id: graphUniqueId(label), label, kind, note,
+      x: 150 + (i % 4) * 180, y: 90 + Math.floor(i / 4) * 110,
+    });
+    graphMarkDirty();
+    paintGraphEditor();
+  }
+
+  function addGraphEdge() {
+    if (!osintGraph) return;
+    applyGraphProperties();
+    const from = $('osintGraphEdgeFrom') ? $('osintGraphEdgeFrom').value : '';
+    const to = $('osintGraphEdgeTo') ? $('osintGraphEdgeTo').value : '';
+    if (!from || !to || !graphNodeById(from) || !graphNodeById(to)) {
+      window.alert('Choisissez deux nœuds existants.'); return;
+    }
+    if (from === to) { window.alert('Choisissez deux nœuds différents.'); return; }
+    osintGraph.edges = osintGraph.edges || [];
+    osintGraph.edges.push({
+      from, to,
+      label: $('osintGraphEdgeLabel') ? $('osintGraphEdgeLabel').value.trim() : '',
+    });
+    graphMarkDirty();
+    paintGraphEditor();
+  }
+
+  function deleteGraphNode(id) {
+    if (!osintGraph) return;
+    applyGraphProperties();
+    osintGraph.nodes = (osintGraph.nodes || []).filter(n => n.id !== id);
+    osintGraph.edges = (osintGraph.edges || []).filter(e => e.from !== id && e.to !== id);
+    if (osintGraphSelected === id) osintGraphSelected = '';
+    graphMarkDirty();
+    paintGraphEditor();
+  }
+
+  function deleteGraphEdge(index) {
+    if (!osintGraph) return;
+    applyGraphProperties();
+    osintGraph.edges = osintGraph.edges || [];
+    osintGraph.edges.splice(Number(index), 1);
+    graphMarkDirty();
+    paintGraphEditor();
+  }
+
+  function autoLayoutOsintGraph() {
+    if (!osintGraph) return;
+    applyGraphProperties();
+    const nodes = osintGraph.nodes || [];
+    const cols = Math.max(1, Math.ceil(Math.sqrt(nodes.length || 1)));
+    const gapX = cols > 1 ? 700 / (cols - 1) : 0;
+    nodes.forEach((n, i) => {
+      n.x = Math.round(130 + (i % cols) * gapX);
+      n.y = Math.round(90 + Math.floor(i / cols) * 110);
+    });
+    graphMarkDirty();
+    paintGraphEditor();
+  }
+
+  function clearOsintGraph() {
+    if (!osintGraph || !window.confirm('Vider tous les nœuds et liens de ce graphe ?')) return;
+    applyGraphProperties();
+    osintGraph.nodes = [];
+    osintGraph.edges = [];
+    osintGraphSelected = '';
+    graphMarkDirty();
+    paintGraphEditor();
+  }
+
+  async function saveOsintGraph() {
+    if (!osintGraph) return;
+    applyGraphProperties();
+    try {
+      const result = await osintStore('graph_save', {
+        graphId: osintGraph.id,
+        title: osintGraph.title,
+        description: osintGraph.description,
+        nodes: osintGraph.nodes || [],
+        edges: osintGraph.edges || [],
+      });
+      if (!result.ok) throw new Error(result.error || 'enregistrement impossible');
+      osintGraph = result.graph;
+      osintGraph.dirty = false;
+      await refreshGraphList();
+      paintGraphToolbar();
+      paintGraphEditor();
+    } catch (err) {
+      window.alert('Enregistrement impossible : ' + err.message);
+    }
+  }
+
+  function newOsintGraph() {
+    applyGraphProperties();
+    if (osintGraph && osintGraph.dirty
+        && !window.confirm('Abandonner les modifications non enregistrées ?')) return;
+    osintGraph = blankOsintGraph();
+    osintGraphSelected = '';
+    paintGraphToolbar();
+    paintGraphEditor();
+  }
+
+  async function openSelectedOsintGraph() {
+    const select = $('osintGraphSelect');
+    const id = Number(select && select.value);
+    if (!id) { newOsintGraph(); return; }
+    applyGraphProperties();
+    if (osintGraph && osintGraph.dirty && osintGraph.id !== id
+        && !window.confirm('Abandonner les modifications non enregistrées ?')) {
+      paintGraphToolbar();
+      return;
+    }
+    try { await openOsintGraph(id); }
+    catch (err) { window.alert('Ouverture impossible : ' + err.message); }
+  }
+
+  async function renameOsintGraph() {
+    if (!osintGraph) return;
+    const name = window.prompt('Nom du graphe', osintGraph.title);
+    if (name === null) return;
+    osintGraph.title = name.trim() || 'Graphe sans titre';
+    const input = $('osintGraphTitle');
+    if (input) input.value = osintGraph.title;
+    await saveOsintGraph();
+  }
+
+  async function deleteOsintGraph() {
+    if (!osintGraph || !osintGraph.id) {
+      window.alert('Enregistrez d’abord le graphe avant de le supprimer.'); return;
+    }
+    if (!window.confirm('Supprimer définitivement ce graphe d’enquête ?')) return;
+    try {
+      const result = await osintStore('graph_delete', { graphId: osintGraph.id });
+      if (!result.ok) throw new Error(result.error || 'suppression impossible');
+      await refreshGraphList();
+      osintGraph = blankOsintGraph();
+      osintGraphSelected = '';
+      paintGraphToolbar();
+      paintGraphEditor();
+    } catch (err) {
+      window.alert('Suppression impossible : ' + err.message);
+    }
+  }
+
+  function downloadOsintGraphSvg() {
+    if (!osintGraph) return;
+    applyGraphProperties();
+    const svg = graphSvgMarkup(osintGraph, false)
+      .replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ');
+    const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = graphSlug(osintGraph.title) + '.svg';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  function handleGraphPointerDown(ev) {
+    const nodeEl = ev.target.closest('.graph-node');
+    if (!nodeEl || !osintGraph) return;
+    const id = nodeEl.dataset.node;
+    const node = graphNodeById(id);
+    const svg = nodeEl.ownerSVGElement;
+    const matrix = svg && svg.getScreenCTM();
+    if (!node || !matrix) return;
+    ev.preventDefault();
+    osintGraphSelected = id;
+    svg.querySelectorAll('.graph-node').forEach(el => el.classList.remove('selected'));
+    nodeEl.classList.add('selected', 'dragging');
+    const toLocal = event => {
+      const point = svg.createSVGPoint();
+      point.x = event.clientX; point.y = event.clientY;
+      return point.matrixTransform(matrix.inverse());
+    };
+    const start = toLocal(ev);
+    const offsetX = start.x - Number(node.x);
+    const offsetY = start.y - Number(node.y);
+    const move = event => {
+      const current = toLocal(event);
+      node.x = Math.round(Math.max(0, Math.min(2400, current.x - offsetX)));
+      node.y = Math.round(Math.max(0, Math.min(2400, current.y - offsetY)));
+      nodeEl.setAttribute('transform',
+        'translate(' + node.x.toFixed(1) + ',' + node.y.toFixed(1) + ')');
+      updateGraphSvgPositions(svg);
+    };
+    const stop = () => {
+      nodeEl.classList.remove('dragging');
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      graphMarkDirty();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+  }
+
+  async function renderOsintGraphs() {
+    const out = $('osintContent');
+    out.innerHTML = `
+      <div class="osint-card">
+        <h3>🕸 Graphes d'enquête <code id="osintGraphCount">…</code></h3>
+        <div class="graph-toolbar">
+          <select id="osintGraphSelect"><option value="">Chargement…</option></select>
+          <button type="button" class="btn-cmd" id="osintGraphOpen">Ouvrir</button>
+          <button type="button" class="btn-cmd" id="osintGraphNew">＋ Nouveau</button>
+          <button type="button" class="btn-cmd" id="osintGraphRename">✎ Renommer</button>
+          <button type="button" class="btn-cmd" id="osintGraphSave">💾 Enregistrer</button>
+          <button type="button" class="btn-cmd" id="osintGraphSvg">⬇ SVG</button>
+          <button type="button" class="btn-cmd danger" id="osintGraphDelete">🗑 Supprimer</button>
+        </div>
+        <div id="osintGraphEditor"><div class="osint-loading">⏳ Chargement des graphes…</div></div>
+      </div>`;
+    try {
+      await refreshGraphList();
+      if (osintGraphs.length) await openOsintGraph(osintGraphs[0].id);
+      else {
+        osintGraph = blankOsintGraph();
+        osintGraphSelected = '';
+        paintGraphToolbar();
+        paintGraphEditor();
+      }
+    } catch (err) {
+      const editor = $('osintGraphEditor');
+      if (editor) editor.innerHTML = osintError(err);
+    }
   }
 
   /* ---- Domaines ---- */
@@ -3184,7 +3685,8 @@ function initAdmin() {
       domains: Array.from(domainCache, ([domain, data]) => ({ domain, data })),
       contacts: Array.from(contactCache, ([target, data]) => ({ target, data })),
       exif: Array.from(exifCache, ([scope, data]) => ({ scope, data })),
-      cases: osintCases, caseDetail: osintCase, history: osintHistory,
+      cases: osintCases, caseDetail: osintCase,
+      graphs: osintGraphs, graphDetail: osintGraph, history: osintHistory,
     };
   }
 
@@ -3248,6 +3750,11 @@ function initAdmin() {
         ]))}
         <p class="hint">${c.itemCount || 0} preuve(s) · ${c.mediaCount || 0} fichier(s) joint(s)</p></section>`;
     }).join('');
+    const graphRows = (snap.graphs || []).map(g => [
+      g.title, (g.nodes || []).length, (g.edges || []).length,
+      fmtDate(Date.parse(g.updatedAt)),
+      (g.nodes || []).map(n => n.label).join(', '),
+    ]);
     const historyRows = snap.history.map(h => [
       fmtDate(Date.parse(h.at || h.createdAt)), h.kind, h.query, h.summary || '',
     ]);
@@ -3281,7 +3788,9 @@ function initAdmin() {
       <section><h2>5. Métadonnées EXIF</h2>
         ${table(['Fichier', 'Appareil', 'Date', 'GPS', 'Dimensions'], exifRows)}</section>
       <section><h2>6. Dossiers d'enquête</h2>${caseBlocks || '<p class="empty">Aucun dossier.</p>'}</section>
-      <section><h2>7. Historique des recherches</h2>
+      <section><h2>7. Graphes d'enquête</h2>
+        ${table(['Graphe', 'Nœuds', 'Liens', 'Modifié le', 'Entités'], graphRows)}</section>
+      <section><h2>8. Historique des recherches</h2>
         ${table(['Date', 'Type', 'Requête', 'Résultat'], historyRows)}</section>
       <footer>Rapport produit par Athéna · sources publiques uniquement · aucune recherche de profilage de particuliers, aucun accès à des bases de fuites ou au dark web.</footer>
       </body></html>`;
@@ -3423,8 +3932,30 @@ function initAdmin() {
   $('osintClose').addEventListener('click', closeOsint);
   $('osintExport').addEventListener('click', exportOsint);
   $('osintReport').addEventListener('click', openOsintReport);
+  osintContent.addEventListener('pointerdown', handleGraphPointerDown);
   osintContent.addEventListener('click', async ev => {
     const t = ev.target;
+    if (t.closest('#osintGraphOpen')) { openSelectedOsintGraph(); return; }
+    if (t.closest('#osintGraphNew')) { newOsintGraph(); return; }
+    if (t.closest('#osintGraphRename')) { renameOsintGraph(); return; }
+    if (t.closest('#osintGraphSave')) { saveOsintGraph(); return; }
+    if (t.closest('#osintGraphSvg')) { downloadOsintGraphSvg(); return; }
+    if (t.closest('#osintGraphDelete')) { deleteOsintGraph(); return; }
+    if (t.closest('#osintGraphApply')) { applyGraphProperties(); return; }
+    if (t.closest('#osintGraphNodeAdd')) { addGraphNode(); return; }
+    if (t.closest('#osintGraphEdgeAdd')) { addGraphEdge(); return; }
+    if (t.closest('#osintGraphAuto')) { autoLayoutOsintGraph(); return; }
+    if (t.closest('#osintGraphClear')) { clearOsintGraph(); return; }
+    const graphNodeSelect = t.closest('[data-graph-node-select]');
+    if (graphNodeSelect) {
+      osintGraphSelected = graphNodeSelect.dataset.graphNodeSelect;
+      paintGraphEditor();
+      return;
+    }
+    const graphNodeDel = t.closest('[data-graph-node-del]');
+    if (graphNodeDel) { deleteGraphNode(graphNodeDel.dataset.graphNodeDel); return; }
+    const graphEdgeDel = t.closest('[data-graph-edge-del]');
+    if (graphEdgeDel) { deleteGraphEdge(graphEdgeDel.dataset.graphEdgeDel); return; }
     if (t.closest('#osintDomainRun')) { runOsintDomain(); return; }
     if (t.closest('#osintEmailRun')) { runOsintContact('email'); return; }
     if (t.closest('#osintPhoneRun')) { runOsintContact('phone'); return; }
